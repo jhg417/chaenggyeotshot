@@ -118,6 +118,8 @@ Codex 환경에서는 Flutter 실행기의 SDK Git 조회 제한 때문에 설�
 
 ## 다음 개발
 
+다음 설계 문서: [사진 촬영·선택·미리보기·교체·취소 설계안](docs/superpowers/specs/2026-10-30-photo-input-design.md). 확정 사진을 기기에 보관해 재실행 후 유지하는 정책은 사용자 확정입니다. 사용 확정 전 후보·교체 취소/실패·복구·사진 파일 관리·기존 기록 보존과 새 패키지/DB 구조는 검토용 제안입니다. 이번에는 문서만 작성했으며 앱은 SQLite v4·사진 미구현 상태를 유지합니다.
+
 사용자가 승인한 [점검 기록 설계안](docs/superpowers/specs/2026-10-29-inspection-records-design.md)과 [구현 계획](docs/superpowers/plans/2026-10-29-inspection-records.md)에 따라 기록 기능을 구현했습니다. 상세 결과는 [검증 보고](docs/INSPECTION_RECORD_STATUS.md)를 참조하세요.
 
 복귀 기능은 [승인된 설계](docs/superpowers/specs/2026-10-29-return-checklist-design.md)대로 구현했습니다. 여행을 열고 **복귀**를 누릅니다. **복귀 대상 관리**에서 제외·재포함하고 **복귀 준비물 추가**로 구입품을 등록합니다. 제외한 항목도 관리창의 ⋮에서 수정·삭제할 수 있습니다.
