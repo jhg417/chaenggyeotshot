@@ -18,11 +18,25 @@ class TripDetailController extends ChangeNotifier {
   bool _disposed = false;
   int _generation = 0;
   bool get _active => !_disposed && session.active;
-  int get completedCount => items.where((item) => item.departureChecked).length;
-  double get progress => items.isEmpty ? 0 : completedCount / items.length;
-  List<PackingItem> get visibleItems => onlyIncomplete
-      ? items.where((item) => !item.departureChecked).toList(growable: false)
-      : items;
+  ChecklistStage stage = ChecklistStage.departure;
+  bool get returning => stage == ChecklistStage.returning;
+  List<PackingItem> get targetItems =>
+      items.where((item) => item.isTargetFor(stage)).toList(growable: false);
+  int get completedCount =>
+      targetItems.where((item) => item.isCheckedFor(stage)).length;
+  double get progress =>
+      targetItems.isEmpty ? 0 : completedCount / targetItems.length;
+  List<PackingItem> get visibleItems => targetItems
+      .where((item) => !onlyIncomplete || !item.isCheckedFor(stage))
+      .toList(growable: false);
+
+  void changeStage(ChecklistStage selected) {
+    if (!_active || session.mutating || deleted || stage == selected) return;
+    stage = selected;
+    onlyIncomplete = false;
+    saveError = null;
+    notifyListeners();
+  }
 
   Future<void> load() async {
     if (!_active || session.mutating || deleted) return;
@@ -60,7 +74,14 @@ class TripDetailController extends ChangeNotifier {
       id: trip.id,
       name: trip.name,
       itemCount: items.length,
-      completedCount: completedCount,
+      completedCount: items
+          .where((item) => !item.isReturnOnly && item.departureChecked)
+          .length,
+      departureItemCount: items.where((item) => !item.isReturnOnly).length,
+      returnItemCount: items.where((item) => item.returnTarget).length,
+      returnCompletedCount: items
+          .where((item) => item.returnTarget && item.returnChecked)
+          .length,
     );
     session.replaceTrip(trip);
   }
@@ -85,14 +106,18 @@ class TripDetailController extends ChangeNotifier {
 
   Future<bool> setChecked(int itemId, bool checked) async {
     if (!_active || session.mutating || deleted) return false;
+    final selected = stage;
     try {
       await _write(
-        () => session.repository.setDepartureChecked(
-          session.ownerId,
-          trip.id,
-          itemId,
-          checked,
-        ),
+        () =>
+            (selected == ChecklistStage.departure
+            ? session.repository.setDepartureChecked
+            : session.repository.setReturnChecked)(
+              session.ownerId,
+              trip.id,
+              itemId,
+              checked,
+            ),
         (saved) => _applyItems(
           items.map((item) => item.id == saved.id ? saved : item).toList(),
         ),
@@ -108,15 +133,33 @@ class TripDetailController extends ChangeNotifier {
   }
 
   Future<void> addItem(String name, int quantity, String memo) async {
+    final selected = stage;
     await _write(
-      () => session.repository.addItem(
+      () =>
+          (selected == ChecklistStage.departure
+          ? session.repository.addItem
+          : session.repository.addReturnItem)(
+            session.ownerId,
+            trip.id,
+            name,
+            quantity,
+            memo,
+          ),
+      (saved) => _applyItems([...items, saved]),
+    );
+  }
+
+  Future<void> setReturnTarget(int itemId, bool target) async {
+    await _write(
+      () => session.repository.setReturnTarget(
         session.ownerId,
         trip.id,
-        name,
-        quantity,
-        memo,
+        itemId,
+        target,
       ),
-      (saved) => _applyItems([...items, saved]),
+      (saved) => _applyItems(
+        items.map((item) => item.id == saved.id ? saved : item).toList(),
+      ),
     );
   }
 

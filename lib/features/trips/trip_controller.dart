@@ -103,6 +103,9 @@ class TripController extends ChangeNotifier {
           name: trip.name,
           itemCount: trip.itemCount + 1,
           completedCount: trip.completedCount,
+          departureItemCount: trip.departureItemCount + 1,
+          returnItemCount: trip.returnItemCount + 1,
+          returnCompletedCount: trip.returnCompletedCount,
         ),
       );
     }

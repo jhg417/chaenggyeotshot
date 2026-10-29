@@ -32,7 +32,7 @@ void main() {
 
   test('v1 migration preserves IDs values owners relationships and new writes start unchecked', () async {
     final db = await databaseFactoryFfi.openDatabase(file);
-    expect(await db.getVersion(), 2);
+    expect(await db.getVersion(), 3);
     final alice = (await repository.listTrips('alice')).single;
     expect(alice.id, 41);
     expect(alice.name, '기존 제주 여행');

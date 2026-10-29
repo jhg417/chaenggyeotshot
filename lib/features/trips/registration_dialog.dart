@@ -8,12 +8,14 @@ class RegistrationDialog extends StatefulWidget {
     required this.item,
     required this.onSave,
     this.editing = false,
+    this.returnOnly = false,
     this.initialName = '',
     this.initialQuantity = 1,
     this.initialMemo = '',
   });
   final bool item;
   final bool editing;
+  final bool returnOnly;
   final String initialName;
   final int initialQuantity;
   final String initialMemo;
@@ -78,7 +80,9 @@ class _RegistrationDialogState extends State<RegistrationDialog> {
       title: Text(
         widget.editing
             ? (widget.item ? '준비물 수정' : '여행 이름 수정')
-            : (widget.item ? '준비물 등록' : '여행 만들기'),
+            : (widget.item
+                  ? (widget.returnOnly ? '복귀 준비물 추가' : '준비물 등록')
+                  : '여행 만들기'),
       ),
       content: SizedBox(
         width: 400,
@@ -88,6 +92,8 @@ class _RegistrationDialogState extends State<RegistrationDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (widget.returnOnly)
+                  const Text('여행 중 추가 · 복귀 전용\n출발 목록에는 추가되지 않아요.'),
                 TextFormField(
                   key: Key(widget.item ? 'item-name' : 'trip-name'),
                   controller: _name,

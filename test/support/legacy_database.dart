@@ -53,3 +53,25 @@ Future<void> createLegacyDatabase(DatabaseFactory factory, String file) async {
   );
   await db.close();
 }
+
+Future<void> createDepartureDatabase(
+  DatabaseFactory factory,
+  String file,
+) async {
+  await createLegacyDatabase(factory, file);
+  final db = await factory.openDatabase(
+    file,
+    options: OpenDatabaseOptions(
+      version: 2,
+      onUpgrade: (db, oldVersion, newVersion) async {
+        await db.execute(
+          'ALTER TABLE packing_items ADD COLUMN departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1))',
+        );
+        await db.update('packing_items', {
+          'departure_checked': 1,
+        }, where: 'id = 81');
+      },
+    ),
+  );
+  await db.close();
+}

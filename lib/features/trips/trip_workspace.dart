@@ -7,6 +7,7 @@ import 'trip_models.dart';
 import 'trip_repository.dart';
 import 'registration_dialog.dart';
 import 'confirmation_dialog.dart';
+import 'return_targets_dialog.dart';
 
 class TripWorkspace extends StatefulWidget {
   const TripWorkspace({
@@ -174,7 +175,7 @@ class _TripsPageState extends State<_TripsPage> {
                               leading: const Icon(Icons.luggage_outlined),
                               title: Text(trip.name),
                               subtitle: Text(
-                                '준비물 ${trip.itemCount}항목 · 출발 ${trip.completedCount}/${trip.itemCount} 완료',
+                                '준비물 ${trip.itemCount}항목 · 출발 ${trip.completedCount}/${trip.departureItemCount} 완료 · 복귀 ${trip.returnCompletedCount}/${trip.returnItemCount} 완료',
                               ),
                               trailing: PopupMenuButton<String>(
                                 key: Key('trip-menu-${trip.id}'),
@@ -234,7 +235,7 @@ class _TripsPageState extends State<_TripsPage> {
 }
 
 String _tripDeleteMessage(Trip trip) =>
-    '‘${trip.name}’을 삭제할까요?\n준비물 ${trip.itemCount}항목과 출발 체크도 함께 삭제되며 되돌릴 수 없습니다.';
+    '‘${trip.name}’을 삭제할까요?\n준비물 ${trip.itemCount}항목과 출발·복귀 체크도 함께 삭제되며 되돌릴 수 없습니다.';
 
 class _TripDetail extends StatefulWidget {
   const _TripDetail({required this.controller, required this.trip});
@@ -294,6 +295,7 @@ class _TripDetailState extends State<_TripDetail> {
     builder: (_) => RegistrationDialog(
       item: true,
       editing: true,
+      returnOnly: item.isReturnOnly,
       initialName: item.name,
       initialQuantity: item.quantity,
       initialMemo: item.memo,
@@ -307,7 +309,7 @@ class _TripDetailState extends State<_TripDetail> {
     barrierDismissible: false,
     builder: (_) => ConfirmationDialog(
       title: '준비물 삭제',
-      message: '‘${item.name}’을 삭제할까요?\n이 준비물의 출발 체크도 함께 삭제되며 되돌릴 수 없습니다.',
+      message: '‘${item.name}’을 삭제할까요?\n이 준비물의 출발·복귀 체크도 함께 삭제되며 되돌릴 수 없습니다.',
       onConfirm: () => _detail.deleteItem(item.id),
     ),
   );
@@ -315,7 +317,22 @@ class _TripDetailState extends State<_TripDetail> {
     context: context,
     useRootNavigator: false,
     barrierDismissible: false,
-    builder: (_) => RegistrationDialog(item: true, onSave: _detail.addItem),
+    builder: (_) => RegistrationDialog(
+      item: true,
+      returnOnly: _detail.returning,
+      onSave: _detail.addItem,
+    ),
+  );
+
+  Future<void> _manageTargets() => showDialog<void>(
+    context: context,
+    useRootNavigator: false,
+    barrierDismissible: false,
+    builder: (_) => ReturnTargetsDialog(
+      controller: _detail,
+      onEdit: _editItem,
+      onDelete: _deleteItem,
+    ),
   );
 
   @override
@@ -370,24 +387,66 @@ class _TripDetailState extends State<_TripDetail> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              ChoiceChip(
+                                key: const Key('stage-departure'),
+                                label: const Text('출발'),
+                                selected: !_detail.returning,
+                                onSelected: busy
+                                    ? null
+                                    : (_) => _detail.changeStage(
+                                        ChecklistStage.departure,
+                                      ),
+                              ),
+                              ChoiceChip(
+                                key: const Key('stage-return'),
+                                label: const Text('복귀'),
+                                selected: _detail.returning,
+                                onSelected: busy
+                                    ? null
+                                    : (_) => _detail.changeStage(
+                                        ChecklistStage.returning,
+                                      ),
+                              ),
+                            ],
+                          ),
+                          if (_detail.returning)
+                            TextButton.icon(
+                              onPressed: canWrite ? _manageTargets : null,
+                              icon: const Icon(Icons.tune),
+                              label: const Text('복귀 대상 관리'),
+                            ),
                           Text(
-                            '출발 준비',
+                            _detail.returning ? '복귀 점검' : '출발 준비',
                             style: Theme.of(context).textTheme.titleLarge,
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            _detail.items.isEmpty
-                                ? '준비물을 등록해주세요'
-                                : '${_detail.completedCount} / ${_detail.items.length}항목 완료 · ${(_detail.progress * 100).round()}%',
-                            key: const Key('departure-progress'),
+                            _detail.targetItems.isEmpty
+                                ? (_detail.returning
+                                      ? '복귀 대상 0항목 · 0%'
+                                      : '준비물을 등록해주세요')
+                                : '${_detail.completedCount} / ${_detail.targetItems.length}항목 완료 · ${(_detail.progress * 100).round()}%',
+                            key: Key(
+                              _detail.returning
+                                  ? 'return-progress'
+                                  : 'departure-progress',
+                            ),
                           ),
                           const SizedBox(height: 8),
                           LinearProgressIndicator(value: _detail.progress),
-                          if (_detail.items.isNotEmpty &&
-                              _detail.completedCount == _detail.items.length)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 8),
-                              child: Text('출발 준비를 모두 확인했어요'),
+                          if (_detail.targetItems.isNotEmpty &&
+                              _detail.completedCount ==
+                                  _detail.targetItems.length)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                _detail.returning
+                                    ? '복귀 준비물을 모두 확인했어요'
+                                    : '출발 준비를 모두 확인했어요',
+                              ),
                             ),
                           const SizedBox(height: 8),
                           Wrap(
@@ -395,14 +454,14 @@ class _TripDetailState extends State<_TripDetail> {
                             children: [
                               ChoiceChip(
                                 key: const Key('filter-all'),
-                                label: Text('전체 ${_detail.items.length}'),
+                                label: Text('전체 ${_detail.targetItems.length}'),
                                 selected: !_detail.onlyIncomplete,
                                 onSelected: (_) => _detail.filter(false),
                               ),
                               ChoiceChip(
                                 key: const Key('filter-incomplete'),
                                 label: Text(
-                                  '미완료 ${_detail.items.length - _detail.completedCount}',
+                                  '미완료 ${_detail.targetItems.length - _detail.completedCount}',
                                 ),
                                 selected: _detail.onlyIncomplete,
                                 onSelected: (_) => _detail.filter(true),
@@ -430,8 +489,10 @@ class _TripDetailState extends State<_TripDetail> {
                     Expanded(
                       child: visible.isEmpty
                           ? _Message(
-                              text: _detail.items.isEmpty
-                                  ? '무엇을 챙겨갈까요?\n준비물 이름과 수량을 등록해주세요.'
+                              text: _detail.targetItems.isEmpty
+                                  ? (_detail.returning
+                                        ? '복귀 대상 준비물이 없어요'
+                                        : '무엇을 챙겨갈까요?\n준비물 이름과 수량을 등록해주세요.')
                                   : '미완료 준비물이 없어요.\n전체 목록에서 체크를 해제할 수 있어요.',
                             )
                           : ListView.separated(
@@ -444,10 +505,11 @@ class _TripDetailState extends State<_TripDetail> {
                                 return Card(
                                   child: ListTile(
                                     leading: Semantics(
-                                      label: '${item.name} 출발 완료',
+                                      label:
+                                          '${item.name} ${_detail.returning ? '복귀' : '출발'} 완료',
                                       child: Checkbox(
                                         key: Key('check-${item.id}'),
-                                        value: item.departureChecked,
+                                        value: item.isCheckedFor(_detail.stage),
                                         onChanged: canWrite
                                             ? (checked) => _detail.setChecked(
                                                 item.id,
@@ -457,9 +519,20 @@ class _TripDetailState extends State<_TripDetail> {
                                       ),
                                     ),
                                     title: Text(item.name),
-                                    subtitle: item.memo.isEmpty
-                                        ? null
-                                        : Text(item.memo),
+                                    subtitle: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (_detail.returning)
+                                          Text(
+                                            item.isReturnOnly
+                                                ? '여행 중 추가 · 복귀 전용'
+                                                : '출발 체크: ${item.departureChecked ? '완료' : '미완료'}',
+                                          ),
+                                        if (item.memo.isNotEmpty)
+                                          Text(item.memo),
+                                      ],
+                                    ),
                                     trailing: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
@@ -497,7 +570,7 @@ class _TripDetailState extends State<_TripDetail> {
           floatingActionButton: FloatingActionButton.extended(
             onPressed: canWrite ? _add : null,
             icon: const Icon(Icons.add),
-            label: const Text('준비물 등록'),
+            label: Text(_detail.returning ? '복귀 준비물 추가' : '준비물 등록'),
           ),
         ),
       );

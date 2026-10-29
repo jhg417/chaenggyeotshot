@@ -40,6 +40,25 @@ abstract interface class TripRepository {
     int itemId,
     bool checked,
   );
+  Future<PackingItem> addReturnItem(
+    String ownerId,
+    int tripId,
+    String name,
+    int quantity,
+    String memo,
+  );
+  Future<PackingItem> setReturnChecked(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool checked,
+  );
+  Future<PackingItem> setReturnTarget(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool target,
+  );
 }
 
 class SqliteTripRepository implements TripRepository {
@@ -59,7 +78,7 @@ class SqliteTripRepository implements TripRepository {
     final db = await selectedFactory.openDatabase(
       file,
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         onUpgrade: upgradeTripDatabase,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, version) async {
@@ -70,7 +89,7 @@ class SqliteTripRepository implements TripRepository {
             'CREATE INDEX trips_by_owner ON trips(owner_id, id)',
           );
           await db.execute(
-            "CREATE TABLE packing_items (id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE RESTRICT, name TEXT NOT NULL CHECK(length(trim(name)) > 0), quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity > 0), memo TEXT NOT NULL DEFAULT '', departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1)))",
+            "CREATE TABLE packing_items (id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE RESTRICT, name TEXT NOT NULL CHECK(length(trim(name)) > 0), quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity > 0), memo TEXT NOT NULL DEFAULT '', departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1)), return_checked INTEGER NOT NULL DEFAULT 0 CHECK(return_checked IN (0, 1)), return_target INTEGER NOT NULL DEFAULT 1 CHECK(return_target IN (0, 1)), is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1)))",
           );
           await db.execute(
             'CREATE INDEX items_by_trip ON packing_items(trip_id, id)',
@@ -86,20 +105,28 @@ class SqliteTripRepository implements TripRepository {
   Future<List<Trip>> listTrips(String ownerId) async {
     _validateOwner(ownerId);
     final rows = await _database.rawQuery(
-      'SELECT t.id, t.name, COUNT(p.id) AS item_count, SUM(CASE WHEN p.departure_checked = 1 THEN 1 ELSE 0 END) AS completed_count FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.owner_id = ? GROUP BY t.id, t.name ORDER BY t.id',
+      'SELECT t.id, t.name, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.owner_id = ? GROUP BY t.id, t.name ORDER BY t.id',
       [ownerId],
     );
-    return rows
-        .map(
-          (row) => Trip(
-            id: row['id'] as int,
-            name: row['name'] as String,
-            itemCount: row['item_count'] as int,
-            completedCount: row['completed_count'] as int,
-          ),
-        )
-        .toList(growable: false);
+    return rows.map(_tripFromRow).toList(growable: false);
   }
+
+  static const _counts =
+      'COUNT(p.id) AS item_count, '
+      'SUM(CASE WHEN p.is_return_only = 0 THEN 1 ELSE 0 END) AS departure_count, '
+      'SUM(CASE WHEN p.is_return_only = 0 AND p.departure_checked = 1 THEN 1 ELSE 0 END) AS completed_count, '
+      'SUM(CASE WHEN p.return_target = 1 THEN 1 ELSE 0 END) AS return_count, '
+      'SUM(CASE WHEN p.return_target = 1 AND p.return_checked = 1 THEN 1 ELSE 0 END) AS return_completed_count';
+
+  static Trip _tripFromRow(Map<String, Object?> row) => Trip(
+    id: row['id'] as int,
+    name: row['name'] as String,
+    itemCount: row['item_count'] as int,
+    completedCount: row['completed_count'] as int,
+    departureItemCount: row['departure_count'] as int,
+    returnItemCount: row['return_count'] as int,
+    returnCompletedCount: row['return_completed_count'] as int,
+  );
 
   @override
   Future<Trip> createTrip(String ownerId, String name) async {
@@ -122,18 +149,7 @@ class SqliteTripRepository implements TripRepository {
           whereArgs: [tripId],
           orderBy: 'id',
         );
-        return rows
-            .map(
-              (row) => PackingItem(
-                id: row['id'] as int,
-                tripId: tripId,
-                name: row['name'] as String,
-                quantity: row['quantity'] as int,
-                memo: row['memo'] as String,
-                departureChecked: row['departure_checked'] == 1,
-              ),
-            )
-            .toList(growable: false);
+        return rows.map(_itemFromRow).toList(growable: false);
       });
   @override
   Future<PackingItem> addItem(
@@ -142,6 +158,23 @@ class SqliteTripRepository implements TripRepository {
     String name,
     int quantity,
     String memo,
+  ) => _addItem(ownerId, tripId, name, quantity, memo, false);
+  @override
+  Future<PackingItem> addReturnItem(
+    String ownerId,
+    int tripId,
+    String name,
+    int quantity,
+    String memo,
+  ) => _addItem(ownerId, tripId, name, quantity, memo, true);
+
+  Future<PackingItem> _addItem(
+    String ownerId,
+    int tripId,
+    String name,
+    int quantity,
+    String memo,
+    bool returnOnly,
   ) async {
     final normalized = _name(name, '물품');
     if (quantity < 1) {
@@ -149,20 +182,14 @@ class SqliteTripRepository implements TripRepository {
     }
     return _database.transaction((txn) async {
       await _checkTrip(txn, ownerId, tripId);
-      final normalizedMemo = memo.trim();
       final id = await txn.insert('packing_items', {
         'trip_id': tripId,
         'name': normalized,
         'quantity': quantity,
-        'memo': normalizedMemo,
+        'memo': memo.trim(),
+        'is_return_only': returnOnly ? 1 : 0,
       });
-      return PackingItem(
-        id: id,
-        tripId: tripId,
-        name: normalized,
-        quantity: quantity,
-        memo: normalizedMemo,
-      );
+      return _readItem(txn, tripId, id);
     });
   }
 
@@ -184,15 +211,10 @@ class SqliteTripRepository implements TripRepository {
         ),
       );
       final rows = await txn.rawQuery(
-        'SELECT COUNT(*) AS total, COALESCE(SUM(departure_checked), 0) AS done FROM packing_items WHERE trip_id = ?',
-        [tripId],
+        'SELECT t.id, t.name, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.id = ? AND t.owner_id = ? GROUP BY t.id, t.name',
+        [tripId, ownerId],
       );
-      return Trip(
-        id: tripId,
-        name: normalized,
-        itemCount: rows.single['total'] as int,
-        completedCount: rows.single['done'] as int,
-      );
+      return _tripFromRow(rows.single);
     });
   }
 
@@ -260,13 +282,50 @@ class SqliteTripRepository implements TripRepository {
     int tripId,
     int itemId,
     bool checked,
+  ) => _setFlag(
+    ownerId,
+    tripId,
+    itemId,
+    'departure_checked',
+    checked,
+    ' AND is_return_only = 0',
+  );
+  @override
+  Future<PackingItem> setReturnChecked(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool checked,
+  ) => _setFlag(
+    ownerId,
+    tripId,
+    itemId,
+    'return_checked',
+    checked,
+    ' AND return_target = 1',
+  );
+  @override
+  Future<PackingItem> setReturnTarget(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool target,
+  ) => _setFlag(ownerId, tripId, itemId, 'return_target', target, '');
+
+  Future<PackingItem> _setFlag(
+    String ownerId,
+    int tripId,
+    int itemId,
+    String column,
+    bool value,
+    String eligibility,
   ) => _database.transaction((txn) async {
     await _checkTrip(txn, ownerId, tripId);
     _requireChanged(
       await txn.update(
         'packing_items',
-        {'departure_checked': checked ? 1 : 0},
-        where: 'id = ? AND trip_id = ?',
+        {column: value ? 1 : 0},
+        where: 'id = ? AND trip_id = ?$eligibility',
         whereArgs: [itemId, tripId],
       ),
     );
@@ -288,16 +347,20 @@ class SqliteTripRepository implements TripRepository {
       whereArgs: [itemId, tripId],
     );
     if (rows.length != 1) throw const TripAccessException();
-    final row = rows.single;
-    return PackingItem(
-      id: itemId,
-      tripId: tripId,
-      name: row['name'] as String,
-      quantity: row['quantity'] as int,
-      memo: row['memo'] as String,
-      departureChecked: row['departure_checked'] == 1,
-    );
+    return _itemFromRow(rows.single);
   }
+
+  static PackingItem _itemFromRow(Map<String, Object?> row) => PackingItem(
+    id: row['id'] as int,
+    tripId: row['trip_id'] as int,
+    name: row['name'] as String,
+    quantity: row['quantity'] as int,
+    memo: row['memo'] as String,
+    departureChecked: row['departure_checked'] == 1,
+    returnChecked: row['return_checked'] == 1,
+    returnTarget: row['return_target'] == 1,
+    isReturnOnly: row['is_return_only'] == 1,
+  );
 
   static String _name(String value, String label) {
     final name = value.trim();
@@ -328,9 +391,20 @@ Future<void> upgradeTripDatabase(
   int newVersion,
 ) async {
   // sqflite already wraps onUpgrade in a transaction.
-  if (oldVersion < 2) {
+  if (oldVersion < 2 && newVersion >= 2) {
     await db.execute(
       'ALTER TABLE packing_items ADD COLUMN departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1))',
+    );
+  }
+  if (oldVersion < 3 && newVersion >= 3) {
+    await db.execute(
+      'ALTER TABLE packing_items ADD COLUMN return_checked INTEGER NOT NULL DEFAULT 0 CHECK(return_checked IN (0, 1))',
+    );
+    await db.execute(
+      'ALTER TABLE packing_items ADD COLUMN return_target INTEGER NOT NULL DEFAULT 1 CHECK(return_target IN (0, 1))',
+    );
+    await db.execute(
+      'ALTER TABLE packing_items ADD COLUMN is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1))',
     );
   }
 }

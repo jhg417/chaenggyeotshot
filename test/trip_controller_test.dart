@@ -31,6 +31,28 @@ class DelayedRepository implements TripRepository {
     int itemId,
     bool checked,
   ) => throw UnimplementedError();
+  @override
+  Future<PackingItem> addReturnItem(
+    String ownerId,
+    int tripId,
+    String name,
+    int quantity,
+    String memo,
+  ) => throw UnimplementedError();
+  @override
+  Future<PackingItem> setReturnChecked(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool checked,
+  ) => throw UnimplementedError();
+  @override
+  Future<PackingItem> setReturnTarget(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool target,
+  ) => throw UnimplementedError();
   final load = Completer<List<Trip>>();
   String? writeOwner;
   @override

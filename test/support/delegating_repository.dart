@@ -45,4 +45,27 @@ class DelegatingRepository implements TripRepository {
     int itemId,
     bool checked,
   ) => inner.setDepartureChecked(ownerId, tripId, itemId, checked);
+
+  @override
+  Future<PackingItem> addReturnItem(
+    String ownerId,
+    int tripId,
+    String name,
+    int quantity,
+    String memo,
+  ) => inner.addReturnItem(ownerId, tripId, name, quantity, memo);
+  @override
+  Future<PackingItem> setReturnChecked(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool checked,
+  ) => inner.setReturnChecked(ownerId, tripId, itemId, checked);
+  @override
+  Future<PackingItem> setReturnTarget(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool target,
+  ) => inner.setReturnTarget(ownerId, tripId, itemId, target);
 }
