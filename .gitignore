@@ -1,4 +1,11 @@
 # Miscellaneous
+work/
+.superpowers/
+firebase.local.json
+google-services.json
+firebase-debug.log
+ui-debug.log
+*-debug.log
 *.class
 *.log
 *.pyc
