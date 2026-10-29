@@ -9,12 +9,14 @@ class TripController extends ChangeNotifier {
   final TripRepository repository;
   List<Trip> trips = [];
   bool loading = false;
+  bool mutating = false;
   String? error;
   bool _disposed = false;
   int _loadGeneration = 0;
+  bool get active => !_disposed;
 
   Future<void> load() async {
-    if (_disposed) return;
+    if (_disposed || mutating) return;
     final generation = ++_loadGeneration;
     loading = true;
     error = null;
@@ -22,7 +24,7 @@ class TripController extends ChangeNotifier {
     try {
       final result = await repository.listTrips(ownerId);
       if (_disposed || generation != _loadGeneration) return;
-      trips = result;
+      trips = List.unmodifiable(result);
     } catch (_) {
       if (_disposed || generation != _loadGeneration) return;
       error = '여행을 불러오지 못했어요. 다시 시도해주세요.';
@@ -34,19 +36,54 @@ class TripController extends ChangeNotifier {
     }
   }
 
-  Future<Trip> createTrip(String name) async {
-    _requireSession();
-    final trip = await repository.createTrip(ownerId, name);
-    _requireSession();
-    await load();
-    _requireSession();
-    return trip;
+  Future<T> mutate<T>(
+    Future<T> Function() action,
+    void Function(T) apply,
+  ) async {
+    ensureActive();
+    if (mutating) throw const RegistrationException('저장 중이에요. 잠시 기다려주세요.');
+    mutating = true;
+    loading = false;
+    error = null;
+    ++_loadGeneration;
+    notifyListeners();
+    try {
+      final result = await action();
+      ensureActive();
+      apply(result);
+      return result;
+    } finally {
+      if (!_disposed) {
+        mutating = false;
+        notifyListeners();
+      }
+    }
   }
 
+  void replaceTrip(Trip trip) {
+    if (_disposed) return;
+    trips = List.unmodifiable(
+      [...trips.where((candidate) => candidate.id != trip.id), trip]
+        ..sort((a, b) => a.id.compareTo(b.id)),
+    );
+    notifyListeners();
+  }
+
+  Future<Trip> createTrip(String name) =>
+      mutate(() => repository.createTrip(ownerId, name), replaceTrip);
+
+  Future<Trip> renameTrip(int tripId, String name) =>
+      mutate(() => repository.updateTrip(ownerId, tripId, name), replaceTrip);
+
+  Future<void> deleteTrip(int tripId) => mutate<void>(
+    () => repository.deleteTrip(ownerId, tripId),
+    (_) => trips = List.unmodifiable(trips.where((trip) => trip.id != tripId)),
+  );
+
   Future<List<PackingItem>> listItems(int tripId) async {
-    _requireSession();
+    ensureActive();
     final result = await repository.listItems(ownerId, tripId);
-    _requireSession();
+    ensureActive();
     return result;
   }
 
@@ -55,22 +92,23 @@ class TripController extends ChangeNotifier {
     String name,
     int quantity,
     String memo,
-  ) async {
-    _requireSession();
-    final item = await repository.addItem(
-      ownerId,
-      tripId,
-      name,
-      quantity,
-      memo,
-    );
-    _requireSession();
-    await load();
-    _requireSession();
-    return item;
-  }
+  ) => mutate(() => repository.addItem(ownerId, tripId, name, quantity, memo), (
+    _,
+  ) {
+    final trip = trips.where((trip) => trip.id == tripId).firstOrNull;
+    if (trip != null) {
+      replaceTrip(
+        Trip(
+          id: trip.id,
+          name: trip.name,
+          itemCount: trip.itemCount + 1,
+          completedCount: trip.completedCount,
+        ),
+      );
+    }
+  });
 
-  void _requireSession() {
+  void ensureActive() {
     if (_disposed) throw const TripAccessException();
   }
 

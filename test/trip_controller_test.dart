@@ -6,6 +6,31 @@ import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
 class DelayedRepository implements TripRepository {
+  @override
+  Future<Trip> updateTrip(String ownerId, int tripId, String name) =>
+      throw UnimplementedError();
+  @override
+  Future<void> deleteTrip(String ownerId, int tripId) =>
+      throw UnimplementedError();
+  @override
+  Future<PackingItem> updateItem(
+    String ownerId,
+    int tripId,
+    int itemId,
+    String name,
+    int quantity,
+    String memo,
+  ) => throw UnimplementedError();
+  @override
+  Future<void> deleteItem(String ownerId, int tripId, int itemId) =>
+      throw UnimplementedError();
+  @override
+  Future<PackingItem> setDepartureChecked(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool checked,
+  ) => throw UnimplementedError();
   final load = Completer<List<Trip>>();
   String? writeOwner;
   @override

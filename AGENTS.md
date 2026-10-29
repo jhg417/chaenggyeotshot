@@ -68,9 +68,10 @@
 - `FirebaseAuthGateway`가 이메일 인증을 담당하고 `AuthGateway`로 화면과 분리한다. SQLite 비밀번호 저장·자체 비밀번호 비교·임의 로그인 성공 플래그를 추가하지 않는다.
 - `TripController`는 생성 시점의 UID 하나에 묶인다. 세션 변경 시 전체 `TripWorkspace`와 내부 Navigator를 제거한다. 늦은 결과·열린 입력창이 다른 계정에 노출되지 않도록 한다.
 - 저장소의 모든 여행·물품 조회/등록은 UID 소유권을 확인한다. UI 필터만으로 계정 분리를 대체하지 않는다. 실패·손상을 이유로 DB를 삭제하거나 초기화하지 않는다.
-- SQLite v1의 테이블은 `trips`·`packing_items`다. 이후 변경은 버전별 마이그레이션을 작성한다. 생성·조회 구현을 전체 CRUD·체크 완료로 표시하지 않는다.
+- SQLite v2는 기존 물품에 departure_checked 열을 추가한다. v1의 ID·UID·이름·수량·메모는 보존한다. 이름·수량·메모 편집은 체크를 바꾸지 않는다. 복귀·AI·기록 완료로 확대하지 않는다.
 - 등록 정책은 BR-025다. 이름 공백 제거·필수, 수량 기본 1·양의 정수, 선택 메모 줄바꿈, 동명 별도 ID, 저장 성공 후 닫기·실패 입력 유지·중복 제출 차단을 보존한다.
 - `firebase.local.json`·`google-services.json`은 Git 제외다. 클라이언트 설정과 서비스 계정 개인 키를 구분하고 관리자 자격 증명·실제 비밀번호를 소스·로그·테스트에 넣지 않는다. Auth Emulator는 debug 전용이며 실제 클라우드 계정으로 설명하지 않는다.
+- Android 통합 시험은 반드시 `--no-uninstall` 옵션을 사용한다. 현재 Flutter는 기본적으로 시험 후 앱을 제거하므로 사용자 앱 자료·로그인 상태를 지울 수 있다. 시험 DB는 실제 chaenggyeotshot.db와 별도 파일을 사용하고, 실제 데이터가 있는 기기에는 먼저 보존 경로를 확인한다.
 - `work/`는 임시 캐시·로그다. 제품 소스나 필수 실행 설정을 이 폴더에만 두지 않는다.
 
 - 실제로 사용 중인 Dart 명명·포맷·분석 규칙을 따른다. `PROJECT_CONTEXT.md`의 영어 데이터 개념 이름을 실제 클래스명이나 DB 스키마로 강제하지 않는다.
@@ -86,7 +87,7 @@
 
 ## 5. 개발·실행 명령
 
-**현재 확인:** 의존성 준비, SQLite·화면 테스트 15개 통과, Android debug APK 빌드 성공. 정적 분석 문제 없음. Android Firebase SDK·Auth Emulator·SQLite 통합 시험 1개 통과. 최신 완료 보고·README를 함께 확인한다. Firebase 클라우드 프로젝트 생성·연결은 아직 남아 있다. 초기 카운터 테스트는 실제 기능 테스트로 교체했다.
+**현재 확인:** 의존성 준비, SQLite·상태·화면 테스트 37개 통과. 출발 체크리스트 Android 네이티브 통합 시험 2개 통과, Android debug APK 빌드 성공. 정적 분석 문제 없음. Android Firebase SDK·Auth Emulator·SQLite 통합 시험 1개 통과. 최신 완료 보고·README를 함께 확인한다. Firebase 프로젝트 chaenggyeotshot의 Android 클라이언트 설정은 firebase.local.json에 연결했다. 사용자가 회원가입 후 준비물 수동 등록까지 정상 동작을 확인했다. 이 보고를 자동화된 실제 클라우드 인증 시험 통과로 확대하지 않는다. 초기 카운터 테스트는 실제 기능 테스트로 교체했다.
 
 이 Codex 환경에서는 일반 `flutter.bat`의 SDK Git 버전 조회가 차단되어 설치된 Dart 실행기로 같은 SDK의 Flutter 도구 스냅샷을 직접 호출했다. 임시 경로와 패키지 캐시는 작업 폴더 안에 두었다. 일반 `flutter` 실행기의 정상 동작과 Android Studio에서의 실행은 추가 확인이 필요하다. SDK 원본 스크립트는 수정하지 않았다.
 
@@ -141,4 +142,4 @@ SDK·기기·시험 도구의 확정 여부는 OQ-11과 대조한다. SDK·기�
 - 세부 요구사항 전체를 이 파일에 복제하지 않는다. 위 핵심 규칙 요약이 `PROJECT_CONTEXT.md`와 달라지면 두 문서를 함께 검토해 일치시킨다.
 - `확정`, `검토 중`, `미확정`, `제안`, `구현 확인`의 의미를 유지한다. 문서 작성 완료와 앱 개발 완료를 구분한다.
 
-작성 기준: `PROJECT_CONTEXT.md` 1.2 및 Firebase Authentication·SQLite 등록 기능, 2026-10-29. Codex의 지침 파일 배치·탐색 방식은 [OpenAI 공식 AGENTS.md 안내](https://learn.chatgpt.com/docs/agent-configuration/agents-md)를 참고했다.
+작성 기준: `PROJECT_CONTEXT.md` 1.3 및 Firebase Authentication·SQLite 등록 기능, 2026-10-29. Codex의 지침 파일 배치·탐색 방식은 [OpenAI 공식 AGENTS.md 안내](https://learn.chatgpt.com/docs/agent-configuration/agents-md)를 참고했다.

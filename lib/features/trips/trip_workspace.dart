@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../auth/auth_gateway.dart';
 import 'trip_controller.dart';
+import 'trip_detail_controller.dart';
 import 'trip_models.dart';
 import 'trip_repository.dart';
 import 'registration_dialog.dart';
+import 'confirmation_dialog.dart';
 
 class TripWorkspace extends StatefulWidget {
   const TripWorkspace({
@@ -79,93 +81,160 @@ class _TripsPageState extends State<_TripsPage> {
     }
   }
 
-  Future<void> _create() async {
-    await showDialog<bool>(
-      context: context,
-      useRootNavigator: false,
-      barrierDismissible: false,
-      builder: (_) => RegistrationDialog(
-        item: false,
-        onSave: (name, quantity, memo) async {
-          await widget.controller.createTrip(name);
-        },
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('나의 여행'),
-      actions: [
-        IconButton(
-          tooltip: '로그아웃',
-          onPressed: _signingOut ? null : _signOut,
-          icon: const Icon(Icons.logout),
-        ),
-      ],
-    ),
-    body: AnimatedBuilder(
-      animation: widget.controller,
-      builder: (context, _) {
-        final controller = widget.controller;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
-              child: Text(
-                widget.email,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ),
-            Expanded(
-              child: controller.loading && controller.trips.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
-                  : controller.error != null
-                  ? _Message(
-                      text: controller.error!,
-                      action: '다시 시도',
-                      onAction: controller.load,
-                    )
-                  : controller.trips.isEmpty
-                  ? const _Message(text: '아직 여행이 없어요.\n첫 여행을 만들고 준비물을 챙겨보세요.')
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
-                      itemCount: controller.trips.length,
-                      separatorBuilder: (_, index) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final trip = controller.trips[index];
-                        return Card(
-                          child: ListTile(
-                            leading: const Icon(Icons.luggage_outlined),
-                            title: Text(trip.name),
-                            subtitle: Text('준비물 ${trip.itemCount}개'),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => _TripDetail(
-                                  controller: controller,
-                                  trip: trip,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        );
+  Future<void> _create() => showDialog<void>(
+    context: context,
+    useRootNavigator: false,
+    barrierDismissible: false,
+    builder: (_) => RegistrationDialog(
+      item: false,
+      onSave: (name, quantity, memo) async {
+        await widget.controller.createTrip(name);
       },
     ),
-    floatingActionButton: FloatingActionButton.extended(
-      onPressed: _create,
-      icon: const Icon(Icons.add),
-      label: const Text('여행 만들기'),
+  );
+  Future<void> _edit(Trip trip) => showDialog<void>(
+    context: context,
+    useRootNavigator: false,
+    barrierDismissible: false,
+    builder: (_) => RegistrationDialog(
+      item: false,
+      editing: true,
+      initialName: trip.name,
+      onSave: (name, quantity, memo) async {
+        await widget.controller.renameTrip(trip.id, name);
+      },
     ),
   );
+  Future<void> _delete(Trip trip) => showDialog<void>(
+    context: context,
+    useRootNavigator: false,
+    barrierDismissible: false,
+    builder: (_) => ConfirmationDialog(
+      title: '여행 삭제',
+      message: _tripDeleteMessage(trip),
+      onConfirm: () => widget.controller.deleteTrip(trip.id),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: widget.controller,
+    builder: (context, _) {
+      final controller = widget.controller;
+      return PopScope(
+        canPop: !controller.mutating,
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('나의 여행'),
+            actions: [
+              IconButton(
+                tooltip: '로그아웃',
+                onPressed: _signingOut || controller.mutating ? null : _signOut,
+                icon: const Icon(Icons.logout),
+              ),
+            ],
+          ),
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
+                child: Text(widget.email),
+              ),
+              if (controller.mutating)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 24),
+                  child: Text('저장 중…'),
+                ),
+              if (controller.error != null && controller.trips.isNotEmpty)
+                _ErrorNotice(
+                  message: controller.error!,
+                  retry: controller.load,
+                ),
+              Expanded(
+                child: controller.loading && controller.trips.isEmpty
+                    ? const Center(child: CircularProgressIndicator())
+                    : controller.trips.isEmpty
+                    ? _Message(
+                        text:
+                            controller.error ??
+                            '아직 여행이 없어요.\n첫 여행을 만들고 준비물을 챙겨보세요.',
+                        action: controller.error == null ? null : '다시 시도',
+                        onAction: controller.load,
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+                        itemCount: controller.trips.length,
+                        separatorBuilder: (_, index) =>
+                            const SizedBox(height: 8),
+                        itemBuilder: (context, index) {
+                          final trip = controller.trips[index];
+                          return Card(
+                            child: ListTile(
+                              leading: const Icon(Icons.luggage_outlined),
+                              title: Text(trip.name),
+                              subtitle: Text(
+                                '준비물 ${trip.itemCount}항목 · 출발 ${trip.completedCount}/${trip.itemCount} 완료',
+                              ),
+                              trailing: PopupMenuButton<String>(
+                                key: Key('trip-menu-${trip.id}'),
+                                enabled: !controller.mutating,
+                                onSelected: (value) {
+                                  if (value == 'edit') {
+                                    _edit(trip);
+                                  } else {
+                                    _delete(trip);
+                                  }
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'edit',
+                                    child: Text('이름 수정'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'delete',
+                                    child: Text('여행 삭제'),
+                                  ),
+                                ],
+                              ),
+                              onTap: controller.mutating
+                                  ? null
+                                  : () async {
+                                      await Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => _TripDetail(
+                                            controller: controller,
+                                            trip: trip,
+                                          ),
+                                        ),
+                                      );
+                                      if (mounted) await controller.load();
+                                    },
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed:
+                controller.mutating ||
+                    controller.loading ||
+                    controller.error != null
+                ? null
+                : _create,
+            icon: const Icon(Icons.add),
+            label: const Text('여행 만들기'),
+          ),
+        ),
+      );
+    },
+  );
 }
+
+String _tripDeleteMessage(Trip trip) =>
+    '‘${trip.name}’을 삭제할까요?\n준비물 ${trip.itemCount}항목과 출발 체크도 함께 삭제되며 되돌릴 수 없습니다.';
 
 class _TripDetail extends StatefulWidget {
   const _TripDetail({required this.controller, required this.trip});
@@ -176,74 +245,283 @@ class _TripDetail extends StatefulWidget {
 }
 
 class _TripDetailState extends State<_TripDetail> {
-  List<PackingItem> _items = [];
-  bool _loading = true;
-  String? _error;
+  late final _detail = TripDetailController(
+    session: widget.controller,
+    trip: widget.trip,
+  );
+  late final _changes = Listenable.merge([_detail, widget.controller]);
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final items = await widget.controller.listItems(widget.trip.id);
-      if (mounted) setState(() => _items = items);
-    } catch (_) {
-      if (mounted) setState(() => _error = '준비물을 불러오지 못했어요. 다시 시도해주세요.');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _add() async {
-    final saved = await showDialog<bool>(
-      context: context,
-      useRootNavigator: false,
-      barrierDismissible: false,
-      builder: (_) => RegistrationDialog(
-        item: true,
-        onSave: (name, quantity, memo) async {
-          await widget.controller.addItem(widget.trip.id, name, quantity, memo);
-        },
-      ),
-    );
-    if (mounted && saved == true) await _load();
+    _detail.load();
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.trip.name)),
-    body: _loading
-        ? const Center(child: CircularProgressIndicator())
-        : _error != null
-        ? _Message(text: _error!, action: '다시 시도', onAction: _load)
-        : _items.isEmpty
-        ? const _Message(text: '무엇을 챙겨갈까요?\n준비물 이름과 수량을 등록해주세요.')
-        : ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-            itemCount: _items.length,
-            separatorBuilder: (_, index) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final item = _items[index];
-              return Card(
-                child: ListTile(
-                  leading: const Icon(Icons.inventory_2_outlined),
-                  title: Text(item.name),
-                  subtitle: item.memo.isEmpty ? null : Text(item.memo),
-                  trailing: Text('${item.quantity}개'),
-                ),
-              );
-            },
+  void dispose() {
+    _detail.dispose();
+    super.dispose();
+  }
+
+  Future<void> _editTrip() => showDialog<void>(
+    context: context,
+    useRootNavigator: false,
+    barrierDismissible: false,
+    builder: (_) => RegistrationDialog(
+      item: false,
+      editing: true,
+      initialName: _detail.trip.name,
+      onSave: (name, quantity, memo) => _detail.rename(name),
+    ),
+  );
+  Future<void> _deleteTrip() async {
+    final deleted = await showDialog<bool>(
+      context: context,
+      useRootNavigator: false,
+      barrierDismissible: false,
+      builder: (_) => ConfirmationDialog(
+        title: '여행 삭제',
+        message: _tripDeleteMessage(_detail.trip),
+        onConfirm: _detail.deleteTrip,
+      ),
+    );
+    if (mounted && deleted == true) Navigator.of(context).pop();
+  }
+
+  Future<void> _editItem(PackingItem item) => showDialog<void>(
+    context: context,
+    useRootNavigator: false,
+    barrierDismissible: false,
+    builder: (_) => RegistrationDialog(
+      item: true,
+      editing: true,
+      initialName: item.name,
+      initialQuantity: item.quantity,
+      initialMemo: item.memo,
+      onSave: (name, quantity, memo) =>
+          _detail.updateItem(item.id, name, quantity, memo),
+    ),
+  );
+  Future<void> _deleteItem(PackingItem item) => showDialog<void>(
+    context: context,
+    useRootNavigator: false,
+    barrierDismissible: false,
+    builder: (_) => ConfirmationDialog(
+      title: '준비물 삭제',
+      message: '‘${item.name}’을 삭제할까요?\n이 준비물의 출발 체크도 함께 삭제되며 되돌릴 수 없습니다.',
+      onConfirm: () => _detail.deleteItem(item.id),
+    ),
+  );
+  Future<void> _add() => showDialog<void>(
+    context: context,
+    useRootNavigator: false,
+    barrierDismissible: false,
+    builder: (_) => RegistrationDialog(item: true, onSave: _detail.addItem),
+  );
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _changes,
+    builder: (context, _) {
+      final busy = widget.controller.mutating;
+      final canWrite =
+          !busy && _detail.hasLoaded && !_detail.loading && !_detail.deleted;
+      final visible = _detail.visibleItems;
+      return PopScope(
+        canPop: !busy,
+        child: Scaffold(
+          appBar: AppBar(
+            leading: IconButton(
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              onPressed: busy ? null : () => Navigator.of(context).maybePop(),
+              icon: const BackButtonIcon(),
+            ),
+            title: Text(_detail.trip.name),
+            actions: [
+              PopupMenuButton<String>(
+                key: const Key('detail-menu'),
+                enabled: canWrite,
+                onSelected: (value) {
+                  if (value == 'edit') {
+                    _editTrip();
+                  } else {
+                    _deleteTrip();
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('여행 이름 수정')),
+                  PopupMenuItem(value: 'delete', child: Text('여행 삭제')),
+                ],
+              ),
+            ],
           ),
-    floatingActionButton: FloatingActionButton.extended(
-      onPressed: _add,
-      icon: const Icon(Icons.add),
-      label: const Text('준비물 등록'),
+          body: !_detail.hasLoaded
+              ? _detail.loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _Message(
+                        text: _detail.loadError ?? '준비물을 불러오지 못했어요.',
+                        action: '다시 시도',
+                        onAction: _detail.load,
+                      )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '출발 준비',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _detail.items.isEmpty
+                                ? '준비물을 등록해주세요'
+                                : '${_detail.completedCount} / ${_detail.items.length}항목 완료 · ${(_detail.progress * 100).round()}%',
+                            key: const Key('departure-progress'),
+                          ),
+                          const SizedBox(height: 8),
+                          LinearProgressIndicator(value: _detail.progress),
+                          if (_detail.items.isNotEmpty &&
+                              _detail.completedCount == _detail.items.length)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8),
+                              child: Text('출발 준비를 모두 확인했어요'),
+                            ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              ChoiceChip(
+                                key: const Key('filter-all'),
+                                label: Text('전체 ${_detail.items.length}'),
+                                selected: !_detail.onlyIncomplete,
+                                onSelected: (_) => _detail.filter(false),
+                              ),
+                              ChoiceChip(
+                                key: const Key('filter-incomplete'),
+                                label: Text(
+                                  '미완료 ${_detail.items.length - _detail.completedCount}',
+                                ),
+                                selected: _detail.onlyIncomplete,
+                                onSelected: (_) => _detail.filter(true),
+                              ),
+                            ],
+                          ),
+                          if (busy)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8),
+                              child: Text('저장 중…'),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (_detail.loadError != null)
+                      _ErrorNotice(
+                        message: _detail.loadError!,
+                        retry: busy ? null : _detail.load,
+                      ),
+                    if (_detail.saveError != null)
+                      _ErrorNotice(
+                        message: _detail.saveError!,
+                        retry: busy ? null : _detail.load,
+                      ),
+                    Expanded(
+                      child: visible.isEmpty
+                          ? _Message(
+                              text: _detail.items.isEmpty
+                                  ? '무엇을 챙겨갈까요?\n준비물 이름과 수량을 등록해주세요.'
+                                  : '미완료 준비물이 없어요.\n전체 목록에서 체크를 해제할 수 있어요.',
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                              itemCount: visible.length,
+                              separatorBuilder: (_, index) =>
+                                  const SizedBox(height: 8),
+                              itemBuilder: (context, index) {
+                                final item = visible[index];
+                                return Card(
+                                  child: ListTile(
+                                    leading: Semantics(
+                                      label: '${item.name} 출발 완료',
+                                      child: Checkbox(
+                                        key: Key('check-${item.id}'),
+                                        value: item.departureChecked,
+                                        onChanged: canWrite
+                                            ? (checked) => _detail.setChecked(
+                                                item.id,
+                                                checked!,
+                                              )
+                                            : null,
+                                      ),
+                                    ),
+                                    title: Text(item.name),
+                                    subtitle: item.memo.isEmpty
+                                        ? null
+                                        : Text(item.memo),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text('${item.quantity}개'),
+                                        PopupMenuButton<String>(
+                                          key: Key('item-menu-${item.id}'),
+                                          enabled: canWrite,
+                                          onSelected: (value) {
+                                            if (value == 'edit') {
+                                              _editItem(item);
+                                            } else {
+                                              _deleteItem(item);
+                                            }
+                                          },
+                                          itemBuilder: (_) => const [
+                                            PopupMenuItem(
+                                              value: 'edit',
+                                              child: Text('수정'),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'delete',
+                                              child: Text('삭제'),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed: canWrite ? _add : null,
+            icon: const Icon(Icons.add),
+            label: const Text('준비물 등록'),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _ErrorNotice extends StatelessWidget {
+  const _ErrorNotice({required this.message, this.retry});
+  final String message;
+  final VoidCallback? retry;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            message,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+        TextButton(onPressed: retry, child: const Text('다시 불러오기')),
+      ],
     ),
   );
 }

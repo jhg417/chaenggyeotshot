@@ -8,6 +8,8 @@ import 'package:chaenggyeotshot/features/auth/auth_gateway.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
+import 'support/delegating_repository.dart';
+
 class FakeAuth implements AuthGateway {
   AuthUser? current;
   final events = StreamController<AuthUser?>.broadcast();
@@ -40,9 +42,8 @@ class FakeAuth implements AuthGateway {
   Future<void> signOut() async => switchTo(null);
 }
 
-class FailingWriteRepository implements TripRepository {
-  FailingWriteRepository(this.inner);
-  final TripRepository inner;
+class FailingWriteRepository extends DelegatingRepository {
+  FailingWriteRepository(super.inner);
   @override
   Future<List<Trip>> listTrips(String ownerId) => inner.listTrips(ownerId);
   @override
