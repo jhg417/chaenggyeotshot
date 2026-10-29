@@ -1,3 +1,5 @@
+import 'package:chaenggyeotshot/features/records/inspection_record.dart';
+
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,30 @@ import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
 class DelayedRepository implements TripRepository {
+  @override
+  Future<InspectionRecordDetail> saveInspectionRecord(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    String requestKey,
+  ) => throw UnimplementedError();
+  @override
+  Future<RecordPage> listInspectionRecords(
+    String ownerId, {
+    int? tripId,
+    ChecklistStage? stage,
+    RecordCursor? cursor,
+    int limit = 30,
+  }) => throw UnimplementedError();
+  @override
+  Future<InspectionRecordDetail> getInspectionRecord(
+    String ownerId,
+    int recordId,
+  ) => throw UnimplementedError();
+  @override
+  Future<void> deleteInspectionRecord(String ownerId, int recordId) =>
+      throw UnimplementedError();
+
   @override
   Future<Trip> updateTrip(String ownerId, int tripId, String name) =>
       throw UnimplementedError();

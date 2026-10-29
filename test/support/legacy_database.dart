@@ -75,3 +75,39 @@ Future<void> createDepartureDatabase(
   );
   await db.close();
 }
+
+Future<void> createReturningDatabase(
+  DatabaseFactory factory,
+  String file,
+) async {
+  await createDepartureDatabase(factory, file);
+  final db = await factory.openDatabase(
+    file,
+    options: OpenDatabaseOptions(
+      version: 3,
+      onUpgrade: (db, oldVersion, newVersion) async {
+        await db.execute(
+          'ALTER TABLE packing_items ADD COLUMN return_checked INTEGER NOT NULL DEFAULT 0 CHECK(return_checked IN (0, 1))',
+        );
+        await db.execute(
+          'ALTER TABLE packing_items ADD COLUMN return_target INTEGER NOT NULL DEFAULT 1 CHECK(return_target IN (0, 1))',
+        );
+        await db.execute(
+          'ALTER TABLE packing_items ADD COLUMN is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1))',
+        );
+        await db.update('packing_items', {'return_checked': 1}, where: 'id=81');
+        await db.update('packing_items', {'return_target': 0}, where: 'id=82');
+        await db.insert('packing_items', {
+          'id': 84,
+          'trip_id': 41,
+          'name': '기념품',
+          'quantity': 3,
+          'memo': '여행 중 구입',
+          'is_return_only': 1,
+          'return_checked': 1,
+        });
+      },
+    ),
+  );
+  await db.close();
+}

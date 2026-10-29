@@ -1,7 +1,38 @@
+import 'package:chaenggyeotshot/features/records/inspection_record.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
 class DelegatingRepository implements TripRepository {
+  @override
+  Future<InspectionRecordDetail> saveInspectionRecord(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    String requestKey,
+  ) => inner.saveInspectionRecord(ownerId, tripId, stage, requestKey);
+  @override
+  Future<RecordPage> listInspectionRecords(
+    String ownerId, {
+    int? tripId,
+    ChecklistStage? stage,
+    RecordCursor? cursor,
+    int limit = 30,
+  }) => inner.listInspectionRecords(
+    ownerId,
+    tripId: tripId,
+    stage: stage,
+    cursor: cursor,
+    limit: limit,
+  );
+  @override
+  Future<InspectionRecordDetail> getInspectionRecord(
+    String ownerId,
+    int recordId,
+  ) => inner.getInspectionRecord(ownerId, recordId);
+  @override
+  Future<void> deleteInspectionRecord(String ownerId, int recordId) =>
+      inner.deleteInspectionRecord(ownerId, recordId);
+
   DelegatingRepository(this.inner);
   final TripRepository inner;
   @override

@@ -2,6 +2,9 @@ import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
 import 'trip_models.dart';
+import '../records/inspection_record.dart';
+
+part '../records/inspection_record_store.dart';
 
 class RegistrationException implements Exception {
   const RegistrationException(this.message);
@@ -59,11 +62,60 @@ abstract interface class TripRepository {
     int itemId,
     bool target,
   );
+  Future<InspectionRecordDetail> saveInspectionRecord(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    String requestKey,
+  );
+  Future<RecordPage> listInspectionRecords(
+    String ownerId, {
+    int? tripId,
+    ChecklistStage? stage,
+    RecordCursor? cursor,
+    int limit = 30,
+  });
+  Future<InspectionRecordDetail> getInspectionRecord(
+    String ownerId,
+    int recordId,
+  );
+  Future<void> deleteInspectionRecord(String ownerId, int recordId);
 }
 
 class SqliteTripRepository implements TripRepository {
   SqliteTripRepository._(this._database);
   final Database _database;
+  late final _records = _InspectionRecordStore(_database);
+  @override
+  Future<InspectionRecordDetail> saveInspectionRecord(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    String requestKey,
+  ) => _records.save(ownerId, tripId, stage, requestKey);
+  @override
+  Future<RecordPage> listInspectionRecords(
+    String ownerId, {
+    int? tripId,
+    ChecklistStage? stage,
+    RecordCursor? cursor,
+    int limit = 30,
+  }) => _records.list(
+    ownerId,
+    tripId: tripId,
+    stage: stage,
+    cursor: cursor,
+    limit: limit,
+  );
+  @override
+  Future<InspectionRecordDetail> getInspectionRecord(
+    String ownerId,
+    int recordId,
+  ) => _records.get(ownerId, recordId);
+  @override
+  Future<void> deleteInspectionRecord(String ownerId, int recordId) =>
+      _records.delete(ownerId, recordId);
+
   static Future<SqliteTripRepository> open({
     DatabaseFactory? factory,
     String? databasePath,
@@ -78,7 +130,7 @@ class SqliteTripRepository implements TripRepository {
     final db = await selectedFactory.openDatabase(
       file,
       options: OpenDatabaseOptions(
-        version: 3,
+        version: 4,
         onUpgrade: upgradeTripDatabase,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, version) async {
@@ -94,6 +146,7 @@ class SqliteTripRepository implements TripRepository {
           await db.execute(
             'CREATE INDEX items_by_trip ON packing_items(trip_id, id)',
           );
+          await _InspectionRecordStore.create(db);
         },
       ),
     );
@@ -406,5 +459,8 @@ Future<void> upgradeTripDatabase(
     await db.execute(
       'ALTER TABLE packing_items ADD COLUMN is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1))',
     );
+  }
+  if (oldVersion < 4 && newVersion >= 4) {
+    await _InspectionRecordStore.create(db);
   }
 }
