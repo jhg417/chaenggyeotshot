@@ -57,8 +57,9 @@ class RecordController extends ChangeNotifier {
   Future<void> _read(bool more) async {
     if (!_active ||
         session.mutating ||
-        (more && (loading || loadingMore || nextCursor == null)))
+        (more && (loading || loadingMore || nextCursor == null))) {
       return;
+    }
     final generation = ++_generation;
     final cursor = more ? nextCursor : null;
     loading = !more;
@@ -78,8 +79,9 @@ class RecordController extends ChangeNotifier {
       );
       nextCursor = page.nextCursor;
     } catch (_) {
-      if (_active && generation == _generation)
+      if (_active && generation == _generation) {
         error = '기록을 불러오지 못했어요. 다시 시도해주세요.';
+      }
     } finally {
       if (_active && generation == _generation) {
         loading = false;
@@ -87,6 +89,19 @@ class RecordController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  void removeCommitted(int recordId) {
+    if (!_active) return;
+    ++_generation;
+    loading = false;
+    loadingMore = false;
+    records = List.unmodifiable(
+      records.where((record) => record.id != recordId),
+    );
+    nextCursor = null;
+    error = null;
+    notifyListeners();
   }
 
   Future<void> delete(int recordId) async {
@@ -142,8 +157,9 @@ class RecordDetailController extends ChangeNotifier {
       if (!_active || generation != _generation || deleted) return;
       record = result;
     } catch (_) {
-      if (_active && generation == _generation)
+      if (_active && generation == _generation) {
         error = '기록을 불러오지 못했어요. 다시 시도해주세요.';
+      }
     } finally {
       if (_active && generation == _generation) {
         loading = false;

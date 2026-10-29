@@ -48,8 +48,9 @@ class _InspectionRecordStore {
     String requestKey,
   ) async {
     SqliteTripRepository._validateOwner(ownerId);
-    if (requestKey.trim().isEmpty)
+    if (requestKey.trim().isEmpty) {
       throw const RegistrationException('저장 요청을 다시 열어주세요.');
+    }
     return db.transaction((txn) async {
       final existing = await txn.query(
         'inspection_records',
@@ -58,8 +59,9 @@ class _InspectionRecordStore {
       );
       if (existing.isNotEmpty) {
         final row = existing.single;
-        if (row['source_trip_id'] != tripId || row['stage'] != stage.name)
+        if (row['source_trip_id'] != tripId || row['stage'] != stage.name) {
           throw const RegistrationException('다른 기록에 사용한 저장 요청이에요.');
+        }
         return _detail(txn, ownerId, row['id'] as int);
       }
       final trips = await txn.query(
@@ -80,10 +82,11 @@ class _InspectionRecordStore {
       final targets = items
           .where((item) => item.isTargetFor(stage))
           .toList(growable: false);
-      if (targets.isEmpty)
+      if (targets.isEmpty) {
         throw const RegistrationException(
           '저장할 대상이 없어요. 준비물이나 복귀 대상을 먼저 추가해주세요.',
         );
+      }
       final now = DateTime.now();
       final done = targets.where((item) => item.isCheckedFor(stage)).length;
       final id = await txn.insert('inspection_records', {
@@ -137,8 +140,9 @@ class _InspectionRecordStore {
     int limit = 30,
   }) async {
     SqliteTripRepository._validateOwner(ownerId);
-    if (limit < 1 || limit > 100)
+    if (limit < 1 || limit > 100) {
       throw const RegistrationException('기록 조회 범위가 올바르지 않아요.');
+    }
     final where = <String>['r.owner_id=?'];
     final args = <Object?>[ownerId];
     if (tripId != null) {
@@ -192,8 +196,9 @@ class _InspectionRecordStore {
     );
     final items = <PackingItem>[];
     for (final (position, row) in rows.indexed) {
-      if (row['position'] != position)
+      if (row['position'] != position) {
         throw const FormatException('Invalid record order');
+      }
       items.add(
         SqliteTripRepository._itemFromRow({
           ...row,
@@ -208,19 +213,22 @@ class _InspectionRecordStore {
     if (items.length != summary.totalItemCount ||
         targets.length != summary.targetCount ||
         targets.where((item) => item.isCheckedFor(summary.stage)).length !=
-            summary.completedCount)
+            summary.completedCount) {
       throw const FormatException('Invalid record counts');
+    }
     return InspectionRecordDetail(summary: summary, items: items);
   }
 
   static InspectionRecordSummary _summary(Map<String, Object?> row) {
-    if (row['snapshot_format'] != 1)
+    if (row['snapshot_format'] != 1) {
       throw const FormatException('Unknown snapshot format');
+    }
     final total = row['total_item_count'] as int,
         target = row['target_count'] as int,
         done = row['completed_count'] as int;
-    if (target < 1 || target > total || done < 0 || done > target)
+    if (target < 1 || target > total || done < 0 || done > target) {
       throw const FormatException('Invalid record counts');
+    }
     return InspectionRecordSummary(
       id: row['id'] as int,
       sourceTripId: row['source_trip_id'] as int,

@@ -1,3 +1,7 @@
+import '../records/inspection_record.dart';
+import '../records/record_pages.dart';
+import '../records/save_record_dialog.dart';
+
 import 'package:flutter/material.dart';
 
 import '../auth/auth_gateway.dart';
@@ -129,6 +133,18 @@ class _TripsPageState extends State<_TripsPage> {
             title: const Text('나의 여행'),
             actions: [
               IconButton(
+                key: const Key('open-records'),
+                tooltip: '점검 기록',
+                onPressed: controller.mutating
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => RecordListPage(session: controller),
+                        ),
+                      ),
+                icon: const Icon(Icons.history),
+              ),
+              IconButton(
                 tooltip: '로그아웃',
                 onPressed: _signingOut || controller.mutating ? null : _signOut,
                 icon: const Icon(Icons.logout),
@@ -235,7 +251,7 @@ class _TripsPageState extends State<_TripsPage> {
 }
 
 String _tripDeleteMessage(Trip trip) =>
-    '‘${trip.name}’을 삭제할까요?\n준비물 ${trip.itemCount}항목과 출발·복귀 체크도 함께 삭제되며 되돌릴 수 없습니다.';
+    '‘${trip.name}’을 삭제할까요?\n준비물 ${trip.itemCount}항목과 출발·복귀 체크도 함께 삭제되며 되돌릴 수 없습니다.\n저장된 점검 기록은 점검 기록 화면에 남아요.';
 
 class _TripDetail extends StatefulWidget {
   const _TripDetail({required this.controller, required this.trip});
@@ -335,6 +351,36 @@ class _TripDetailState extends State<_TripDetail> {
     ),
   );
 
+  Future<void> _saveRecord() async {
+    final record = await showDialog<InspectionRecordDetail>(
+      context: context,
+      useRootNavigator: false,
+      barrierDismissible: false,
+      builder: (_) => SaveRecordDialog(detail: _detail),
+    );
+    if (!mounted || record == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${stageLabel(record.summary.stage)} 기록을 저장했어요'),
+        action: SnackBarAction(
+          label: '기록 보기',
+          onPressed: () {
+            if (mounted && widget.controller.active) {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => RecordDetailPage(
+                    session: widget.controller,
+                    recordId: record.summary.id,
+                  ),
+                ),
+              );
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _changes,
@@ -354,6 +400,21 @@ class _TripDetailState extends State<_TripDetail> {
             ),
             title: Text(_detail.trip.name),
             actions: [
+              IconButton(
+                key: const Key('trip-records'),
+                tooltip: '이 여행 기록',
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => RecordListPage(
+                            session: widget.controller,
+                            tripId: _detail.trip.id,
+                          ),
+                        ),
+                      ),
+                icon: const Icon(Icons.history),
+              ),
               PopupMenuButton<String>(
                 key: const Key('detail-menu'),
                 enabled: canWrite,
@@ -412,12 +473,31 @@ class _TripDetailState extends State<_TripDetail> {
                               ),
                             ],
                           ),
-                          if (_detail.returning)
-                            TextButton.icon(
-                              onPressed: canWrite ? _manageTargets : null,
-                              icon: const Icon(Icons.tune),
-                              label: const Text('복귀 대상 관리'),
-                            ),
+                          Wrap(
+                            spacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              OutlinedButton.icon(
+                                key: const Key('save-record'),
+                                onPressed:
+                                    canWrite && _detail.targetItems.isNotEmpty
+                                    ? _saveRecord
+                                    : null,
+                                icon: const Icon(Icons.save_outlined),
+                                label: Text(
+                                  '${_detail.returning ? '복귀' : '출발'} 기록 저장',
+                                ),
+                              ),
+                              if (_detail.returning)
+                                TextButton.icon(
+                                  onPressed: canWrite ? _manageTargets : null,
+                                  icon: const Icon(Icons.tune),
+                                  label: const Text('복귀 대상 관리'),
+                                ),
+                            ],
+                          ),
+                          if (_detail.targetItems.isEmpty)
+                            const Text('저장할 대상이 없어요'),
                           Text(
                             _detail.returning ? '복귀 점검' : '출발 준비',
                             style: Theme.of(context).textTheme.titleLarge,

@@ -25,8 +25,9 @@ void main() {
     await repo.close();
     if (!temp.absolute.path.startsWith(
       '${Directory.systemTemp.absolute.path}${Platform.pathSeparator}records-',
-    ))
+    )) {
       throw StateError('Unsafe path');
+    }
     await temp.delete(recursive: true);
   });
   Future<List<Object>> original() async {

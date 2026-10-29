@@ -13,11 +13,15 @@ import 'support/delegating_repository.dart';
 class ControlledRecordRepository extends DelegatingRepository {
   ControlledRecordRepository(super.inner);
   Completer<RecordPage>? pendingRead;
+  Completer<InspectionRecordDetail>? pendingDetail;
   Completer<void>? pendingSave, pendingDelete;
   bool failSave = false,
       failRead = false,
       failDelete = false,
       loseSaveResponse = false;
+  @override
+  Future<InspectionRecordDetail> getInspectionRecord(String ownerId, int id) =>
+      pendingDetail?.future ?? super.getInspectionRecord(ownerId, id);
   @override
   Future<RecordPage> listInspectionRecords(
     String ownerId, {
@@ -177,6 +181,25 @@ void main() {
       isFalse,
     );
   });
+  test(
+    'late detail read cannot resurrect a record deleted after that read began',
+    () async {
+      final controller = RecordDetailController(
+        session: session,
+        recordId: first.summary.id,
+      );
+      addTearDown(controller.dispose);
+      await controller.load();
+      repo.pendingDetail = Completer<InspectionRecordDetail>();
+      final reading = controller.load();
+      await controller.delete();
+      repo.pendingDetail!.complete(first);
+      await reading;
+      expect(controller.deleted, isTrue);
+      expect(controller.record, isNull);
+    },
+  );
+
   test('load more cannot duplicate requests and disposed list ignores pending page', () async {
     for (var i = 0; i < 31; i++) {
       await db.saveInspectionRecord(
