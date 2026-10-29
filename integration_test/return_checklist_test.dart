@@ -110,6 +110,24 @@ void main() {
         await tester.tap(find.text('저장'));
         await tester.pumpAndSettle();
         final only = (await repo.listItems('alice', trip.id)).last;
+        await tester.tap(find.byKey(Key('item-menu-${only.id}')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('수정'));
+        await tester.pumpAndSettle();
+        final guidance = tester.getRect(
+          find.textContaining('출발 목록에는 추가되지 않아요'),
+        );
+        final nameLabel = tester.getRect(find.text('준비물 이름'));
+        expect(nameLabel.top, greaterThanOrEqualTo(guidance.bottom + 8));
+        await binding.convertFlutterSurfaceToImage();
+        await tester.pumpAndSettle();
+        await File(path.join(folder, 'return-editor-preview.png'))
+            .writeAsBytes(await binding.takeScreenshot('return-only-editor'));
+        await tester.enterText(find.byKey(const Key('item-quantity')), '2');
+        await tester.tap(find.text('저장'));
+        await tester.pumpAndSettle();
+        expect((await repo.listItems('alice', trip.id)).last.quantity, 2);
+
         await tester.tap(find.text('복귀 대상 관리'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(Key('return-target-${towel.id}')));
@@ -128,7 +146,6 @@ void main() {
           isTrue,
         );
         expect(find.text('여행 중 추가 · 복귀 전용'), findsOneWidget);
-        await binding.convertFlutterSurfaceToImage();
         await tester.pumpAndSettle();
         await File(path.join(folder, 'return-preview.png'))
             .writeAsBytes(await binding.takeScreenshot('return-checklist'));

@@ -145,3 +145,9 @@ flutter test integration_test/checklist_storage_test.dart --no-uninstall --devic
 ```powershell
 flutter test integration_test/return_checklist_test.dart --no-uninstall --device-id=<Android기기ID>
 ```
+
+### 복귀 전용 수정창 보완
+
+복귀 전용 안내문과 이름 입력창 라벨의 겹침을 수정했습니다. 기본·확대 글자 크기 회귀 시험 포함 전체 53개, Android 통합 2개를 통과했습니다. 실제 앱을 데이터 유지 업데이트했고 기존 여행·준비물·두 체크 전후 값이 일치했습니다. [검증 기록](docs/RETURN_EDITOR_UI_FIX.md)을 참조하세요.
+
+다음 기능의 [점검 기록 구현 계획](docs/superpowers/plans/2026-10-29-inspection-records.md)을 준비했습니다. 설계안의 H-03은 확정이며, 나머지 정책에 따른 구현으로 진행할지는 확인 중입니다.

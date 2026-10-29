@@ -92,8 +92,10 @@ class _RegistrationDialogState extends State<RegistrationDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (widget.returnOnly)
+                if (widget.returnOnly) ...[
                   const Text('여행 중 추가 · 복귀 전용\n출발 목록에는 추가되지 않아요.'),
+                  const SizedBox(height: 24),
+                ],
                 TextFormField(
                   key: Key(widget.item ? 'item-name' : 'trip-name'),
                   controller: _name,

@@ -87,7 +87,7 @@
 
 ## 5. 개발·실행 명령
 
-**현재 확인:** 의존성 준비, SQLite·상태·화면 테스트 51개 통과. 출발 체크리스트 Android 네이티브 통합 시험 2개 및 복귀 점검 통합 시험 2개 통과, Android debug APK 빌드·데이터 유지 업데이트 성공. 최신 복귀 검증과 실제 v2 자료·출발 체크 보존은 docs/RETURN_CHECKLIST_STATUS.md 참조. 정적 분석 문제 없음. Android Firebase SDK·Auth Emulator·SQLite 통합 시험 1개 통과. 최신 완료 보고·README를 함께 확인한다. Firebase 프로젝트 chaenggyeotshot의 Android 클라이언트 설정은 firebase.local.json에 연결했다. 사용자가 회원가입 후 준비물 수동 등록까지 정상 동작을 확인했다. 이 보고를 자동화된 실제 클라우드 인증 시험 통과로 확대하지 않는다. 초기 카운터 테스트는 실제 기능 테스트로 교체했다.
+**현재 확인:** 의존성 준비, SQLite·상태·화면 테스트 53개 통과. 출발 체크리스트 Android 네이티브 통합 시험 2개 및 복귀 점검 통합 시험 2개 통과, Android debug APK 빌드·데이터 유지 업데이트 성공. 최신 복귀 검증과 실제 v2 자료·출발 체크 보존은 docs/RETURN_CHECKLIST_STATUS.md 참조. 정적 분석 문제 없음. Android Firebase SDK·Auth Emulator·SQLite 통합 시험 1개 통과. 최신 완료 보고·README를 함께 확인한다. Firebase 프로젝트 chaenggyeotshot의 Android 클라이언트 설정은 firebase.local.json에 연결했다. 사용자가 회원가입 후 준비물 수동 등록까지 정상 동작을 확인했다. 이 보고를 자동화된 실제 클라우드 인증 시험 통과로 확대하지 않는다. 초기 카운터 테스트는 실제 기능 테스트로 교체했다.
 
 이 Codex 환경에서는 일반 `flutter.bat`의 SDK Git 버전 조회가 차단되어 설치된 Dart 실행기로 같은 SDK의 Flutter 도구 스냅샷을 직접 호출했다. 임시 경로와 패키지 캐시는 작업 폴더 안에 두었다. 일반 `flutter` 실행기의 정상 동작과 Android Studio에서의 실행은 추가 확인이 필요하다. SDK 원본 스크립트는 수정하지 않았다.
 
