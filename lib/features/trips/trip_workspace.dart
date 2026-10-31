@@ -1,6 +1,17 @@
 import '../records/inspection_record.dart';
 import '../records/record_pages.dart';
 import '../records/save_record_dialog.dart';
+import '../records/record_evidence_coordinator.dart';
+import '../records/record_evidence_files.dart';
+import '../records/record_evidence_repository.dart';
+
+import 'dart:async';
+
+import '../photos/photo_coordinator.dart';
+import '../photos/photo_widgets.dart';
+import '../analysis/analysis_coordinator.dart';
+import '../analysis/analysis_models.dart';
+import '../analysis/analysis_widgets.dart';
 
 import 'package:flutter/material.dart';
 
@@ -12,6 +23,9 @@ import 'trip_repository.dart';
 import 'registration_dialog.dart';
 import 'confirmation_dialog.dart';
 import 'return_targets_dialog.dart';
+import 'return_review_dialog.dart';
+import 'return_review_models.dart';
+import 'checklist_widgets.dart';
 
 class TripWorkspace extends StatefulWidget {
   const TripWorkspace({
@@ -19,22 +33,94 @@ class TripWorkspace extends StatefulWidget {
     required this.user,
     required this.auth,
     required this.repository,
+    this.photos,
+    this.createAnalysis,
+    this.isSessionCurrent,
   });
+  final bool Function()? isSessionCurrent;
   final AuthUser user;
   final AuthGateway auth;
   final TripRepository repository;
+  final PhotoCoordinator? photos;
+  final AnalysisCoordinator Function(String ownerId)? createAnalysis;
   @override
   State<TripWorkspace> createState() => _TripWorkspaceState();
 }
 
 class _TripWorkspaceState extends State<TripWorkspace> {
   final _navigator = GlobalKey<NavigatorState>();
+  final _routes = RouteObserver<PageRoute<dynamic>>();
+  late final _analysis = widget.createAnalysis?.call(widget.user.id);
+  late final _evidence =
+      widget.photos != null && widget.repository is RecordEvidenceRepository
+      ? RecordEvidenceCoordinator(
+          repository: widget.repository as RecordEvidenceRepository,
+          files: RecordEvidenceFiles(widget.photos!.files),
+          isSessionCurrent: widget.isSessionCurrent,
+        )
+      : null;
   late final _controller = TripController(
     ownerId: widget.user.id,
     repository: widget.repository,
+    onTripDeleted: widget.photos?.cleanUnused,
   )..load();
+  String? _offeredRecovery;
+  @override
+  void initState() {
+    super.initState();
+    final evidence = _evidence;
+    if (evidence != null) unawaited(evidence.cleanup());
+    widget.photos?.addListener(_photoChanged);
+    _photoChanged();
+  }
+
+  void _photoChanged() {
+    final photos = widget.photos;
+    final pending = photos?.request;
+    if (photos == null ||
+        pending == null ||
+        !photos.recovered ||
+        photos.candidate == null ||
+        pending.ownerId != widget.user.id ||
+        _offeredRecovery == pending.token) {
+      return;
+    }
+    _offeredRecovery = pending.token;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final trips = await widget.repository.listTrips(widget.user.id);
+        if (!mounted ||
+            photos.request?.token != pending.token ||
+            !_controller.active) {
+          return;
+        }
+        final trip = trips
+            .where((trip) => trip.id == pending.tripId)
+            .firstOrNull;
+        if (trip == null) {
+          await photos.cancel(pending.token);
+          return;
+        }
+        await _navigator.currentState?.push(
+          MaterialPageRoute<void>(
+            builder: (_) => PhotoPreviewPage(
+              photos: photos,
+              session: _controller,
+              tripName: trip.name,
+            ),
+          ),
+        );
+      } catch (_) {
+        await photos.cancel(pending.token).catchError((Object _) {});
+      }
+    });
+  }
+
   @override
   void dispose() {
+    widget.photos?.removeListener(_photoChanged);
+    _analysis?.dispose();
+    _evidence?.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -44,11 +130,16 @@ class _TripWorkspaceState extends State<TripWorkspace> {
     onPopWithResult: (result) => _navigator.currentState!.maybePop(result),
     child: Navigator(
       key: _navigator,
+      observers: [_routes],
       onGenerateRoute: (_) => MaterialPageRoute<void>(
         builder: (_) => _TripsPage(
           controller: _controller,
           auth: widget.auth,
           email: widget.user.email,
+          photos: widget.photos,
+          analysis: _analysis,
+          routes: _routes,
+          evidence: _evidence,
         ),
       ),
     ),
@@ -60,10 +151,18 @@ class _TripsPage extends StatefulWidget {
     required this.controller,
     required this.auth,
     required this.email,
+    this.photos,
+    this.analysis,
+    this.routes,
+    this.evidence,
   });
   final TripController controller;
   final AuthGateway auth;
   final String email;
+  final PhotoCoordinator? photos;
+  final AnalysisCoordinator? analysis;
+  final RouteObserver<PageRoute<dynamic>>? routes;
+  final RecordEvidenceCoordinator? evidence;
   @override
   State<_TripsPage> createState() => _TripsPageState();
 }
@@ -139,7 +238,10 @@ class _TripsPageState extends State<_TripsPage> {
                     ? null
                     : () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => RecordListPage(session: controller),
+                          builder: (_) => RecordListPage(
+                            session: controller,
+                            evidence: widget.evidence,
+                          ),
                         ),
                       ),
                 icon: const Icon(Icons.history),
@@ -222,6 +324,10 @@ class _TripsPageState extends State<_TripsPage> {
                                           builder: (_) => _TripDetail(
                                             controller: controller,
                                             trip: trip,
+                                            photos: widget.photos,
+                                            analysis: widget.analysis,
+                                            routes: widget.routes,
+                                            evidence: widget.evidence,
                                           ),
                                         ),
                                       );
@@ -254,27 +360,80 @@ String _tripDeleteMessage(Trip trip) =>
     '‘${trip.name}’을 삭제할까요?\n준비물 ${trip.itemCount}항목과 출발·복귀 체크도 함께 삭제되며 되돌릴 수 없습니다.\n저장된 점검 기록은 점검 기록 화면에 남아요.';
 
 class _TripDetail extends StatefulWidget {
-  const _TripDetail({required this.controller, required this.trip});
+  const _TripDetail({
+    required this.controller,
+    required this.trip,
+    this.photos,
+    this.analysis,
+    this.routes,
+    this.evidence,
+  });
   final TripController controller;
   final Trip trip;
+  final PhotoCoordinator? photos;
+  final AnalysisCoordinator? analysis;
+  final RouteObserver<PageRoute<dynamic>>? routes;
+  final RecordEvidenceCoordinator? evidence;
   @override
   State<_TripDetail> createState() => _TripDetailState();
 }
 
-class _TripDetailState extends State<_TripDetail> {
+class _TripDetailState extends State<_TripDetail> with RouteAware {
+  int _reviewGeneration = 0;
+  ChecklistStage _observedStage = ChecklistStage.departure;
+  bool _openingReview = false;
   late final _detail = TripDetailController(
     session: widget.controller,
     trip: widget.trip,
   );
-  late final _changes = Listenable.merge([_detail, widget.controller]);
+  late final _changes = Listenable.merge([
+    _detail,
+    widget.controller,
+    if (widget.photos != null) widget.photos!,
+    if (widget.analysis != null) widget.analysis!,
+  ]);
   @override
   void initState() {
     super.initState();
+    _detail.addListener(_analysisChanged);
+    widget.photos?.addListener(_analysisChanged);
     _detail.load();
+    _analysisChanged();
+  }
+
+  void _analysisChanged() {
+    if (_observedStage != _detail.stage) {
+      _observedStage = _detail.stage;
+      ++_reviewGeneration;
+      _detail.invalidateReturnReviews();
+    }
+    if (_detail.hasLoaded && !_detail.deleted) {
+      unawaited(widget.analysis?.refreshTrip(widget.trip.id));
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<dynamic>) widget.routes?.subscribe(this, route);
+  }
+
+  @override
+  void didPushNext() {
+    ++_reviewGeneration;
+    _detail.invalidateReturnReviews();
+    unawaited(widget.analysis?.cancelForTrip(widget.trip.id));
   }
 
   @override
   void dispose() {
+    ++_reviewGeneration;
+    _detail.invalidateReturnReviews();
+    widget.routes?.unsubscribe(this);
+    _detail.removeListener(_analysisChanged);
+    widget.photos?.removeListener(_analysisChanged);
+    unawaited(widget.analysis?.cancelForTrip(widget.trip.id, notify: false));
     _detail.dispose();
     super.dispose();
   }
@@ -351,17 +510,94 @@ class _TripDetailState extends State<_TripDetail> {
     ),
   );
 
+  bool _reviewCurrent(int generation) =>
+      mounted &&
+      widget.controller.active &&
+      !_detail.deleted &&
+      _detail.returning &&
+      generation == _reviewGeneration;
+
+  bool _sameAnalysis(AnalysisOverview expected, AnalysisOverview? current) =>
+      current != null &&
+      current.photoId == expected.photoId &&
+      current.latestRequestId == expected.latestRequestId &&
+      current.latestState == AnalysisRunState.succeeded;
+
+  Future<void> _openReturnReview({
+    int? generation,
+    AnalysisOverview? expectedAnalysis,
+  }) async {
+    final selectedGeneration = generation ?? _reviewGeneration;
+    if (_openingReview ||
+        !_reviewCurrent(selectedGeneration) ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    bool expectedCurrent() =>
+        expectedAnalysis == null ||
+        _sameAnalysis(
+          expectedAnalysis,
+          widget.analysis?.overview(widget.trip.id, ChecklistStage.returning),
+        );
+    if (!expectedCurrent()) return;
+    _openingReview = true;
+    try {
+      final review = await _detail.prepareReturnReview();
+      if (!mounted ||
+          !_reviewCurrent(selectedGeneration) ||
+          !expectedCurrent() ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      if (expectedAnalysis != null &&
+          !_sameAnalysis(expectedAnalysis, review.analysis)) {
+        return;
+      }
+      await showDialog<bool>(
+        context: context,
+        useRootNavigator: false,
+        barrierDismissible: false,
+        builder: (_) => ReturnReviewDialog(
+          review: review,
+          onApply: (review, choices) async {
+            if (!_reviewCurrent(selectedGeneration)) {
+              throw const ReturnReviewStaleException();
+            }
+            await _detail.applyReturnReview(review, choices);
+          },
+        ),
+      );
+    } catch (error) {
+      if (mounted && _reviewCurrent(selectedGeneration)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is RegistrationException
+                  ? error.message
+                  : '복귀 체크리스트를 열지 못했어요. 다시 시도해주세요.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      _detail.invalidateReturnReviews();
+      _openingReview = false;
+    }
+  }
+
   Future<void> _saveRecord() async {
     final record = await showDialog<InspectionRecordDetail>(
       context: context,
       useRootNavigator: false,
       barrierDismissible: false,
-      builder: (_) => SaveRecordDialog(detail: _detail),
+      builder: (_) =>
+          SaveRecordDialog(detail: _detail, evidence: widget.evidence),
     );
     if (!mounted || record == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('${stageLabel(record.summary.stage)} 기록을 저장했어요'),
+        showCloseIcon: true,
         action: SnackBarAction(
           label: '기록 보기',
           onPressed: () {
@@ -371,6 +607,7 @@ class _TripDetailState extends State<_TripDetail> {
                   builder: (_) => RecordDetailPage(
                     session: widget.controller,
                     recordId: record.summary.id,
+                    evidence: widget.evidence,
                   ),
                 ),
               );
@@ -385,10 +622,11 @@ class _TripDetailState extends State<_TripDetail> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _changes,
     builder: (context, _) {
-      final busy = widget.controller.mutating;
+      final busy = widget.controller.mutating || (widget.photos?.busy ?? false);
       final canWrite =
           !busy && _detail.hasLoaded && !_detail.loading && !_detail.deleted;
       final visible = _detail.visibleItems;
+      final reviewGeneration = _reviewGeneration;
       return PopScope(
         canPop: !busy,
         child: Scaffold(
@@ -410,6 +648,7 @@ class _TripDetailState extends State<_TripDetail> {
                           builder: (_) => RecordListPage(
                             session: widget.controller,
                             tripId: _detail.trip.id,
+                            evidence: widget.evidence,
                           ),
                         ),
                       ),
@@ -440,218 +679,297 @@ class _TripDetailState extends State<_TripDetail> {
                         action: '다시 시도',
                         onAction: _detail.load,
                       )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              ChoiceChip(
-                                key: const Key('stage-departure'),
-                                label: const Text('출발'),
-                                selected: !_detail.returning,
-                                onSelected: busy
-                                    ? null
-                                    : (_) => _detail.changeStage(
-                                        ChecklistStage.departure,
-                                      ),
-                              ),
-                              ChoiceChip(
-                                key: const Key('stage-return'),
-                                label: const Text('복귀'),
-                                selected: _detail.returning,
-                                onSelected: busy
-                                    ? null
-                                    : (_) => _detail.changeStage(
-                                        ChecklistStage.returning,
-                                      ),
-                              ),
-                            ],
-                          ),
-                          Wrap(
-                            spacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              OutlinedButton.icon(
-                                key: const Key('save-record'),
-                                onPressed:
-                                    canWrite && _detail.targetItems.isNotEmpty
-                                    ? _saveRecord
-                                    : null,
-                                icon: const Icon(Icons.save_outlined),
-                                label: Text(
-                                  '${_detail.returning ? '복귀' : '출발'} 기록 저장',
-                                ),
-                              ),
-                              if (_detail.returning)
-                                TextButton.icon(
-                                  onPressed: canWrite ? _manageTargets : null,
-                                  icon: const Icon(Icons.tune),
-                                  label: const Text('복귀 대상 관리'),
-                                ),
-                            ],
-                          ),
-                          if (_detail.targetItems.isEmpty)
-                            const Text('저장할 대상이 없어요'),
-                          Text(
-                            _detail.returning ? '복귀 점검' : '출발 준비',
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _detail.targetItems.isEmpty
-                                ? (_detail.returning
-                                      ? '복귀 대상 0항목 · 0%'
-                                      : '준비물을 등록해주세요')
-                                : '${_detail.completedCount} / ${_detail.targetItems.length}항목 완료 · ${(_detail.progress * 100).round()}%',
-                            key: Key(
-                              _detail.returning
-                                  ? 'return-progress'
-                                  : 'departure-progress',
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          LinearProgressIndicator(value: _detail.progress),
-                          if (_detail.targetItems.isNotEmpty &&
-                              _detail.completedCount ==
-                                  _detail.targetItems.length)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: Text(
-                                _detail.returning
-                                    ? '복귀 준비물을 모두 확인했어요'
-                                    : '출발 준비를 모두 확인했어요',
-                              ),
-                            ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              ChoiceChip(
-                                key: const Key('filter-all'),
-                                label: Text('전체 ${_detail.targetItems.length}'),
-                                selected: !_detail.onlyIncomplete,
-                                onSelected: (_) => _detail.filter(false),
-                              ),
-                              ChoiceChip(
-                                key: const Key('filter-incomplete'),
-                                label: Text(
-                                  '미완료 ${_detail.targetItems.length - _detail.completedCount}',
-                                ),
-                                selected: _detail.onlyIncomplete,
-                                onSelected: (_) => _detail.filter(true),
-                              ),
-                            ],
-                          ),
-                          if (busy)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 8),
-                              child: Text('저장 중…'),
-                            ),
-                        ],
-                      ),
+              : SafeArea(
+                  bottom: false,
+                  child: CustomScrollView(
+                    key: ValueKey(
+                      'checklist-${_detail.trip.id}-${_detail.stage.name}',
                     ),
-                    if (_detail.loadError != null)
-                      _ErrorNotice(
-                        message: _detail.loadError!,
-                        retry: busy ? null : _detail.load,
+                    slivers: [
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        sliver: SliverToBoxAdapter(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ChecklistStageSelector(
+                                stage: _detail.stage,
+                                onChanged: busy ? null : _detail.changeStage,
+                              ),
+                              const SizedBox(height: 20),
+                              ChecklistSummary(
+                                stage: _detail.stage,
+                                total: _detail.targetItems.length,
+                                completed: _detail.completedCount,
+                                progress: _detail.progress,
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  ChoiceChip(
+                                    key: const Key('filter-all'),
+                                    label: Text(
+                                      '전체 ${_detail.targetItems.length}',
+                                    ),
+                                    showCheckmark: false,
+                                    selected: !_detail.onlyIncomplete,
+                                    onSelected: (_) => _detail.filter(false),
+                                  ),
+                                  ChoiceChip(
+                                    key: const Key('filter-incomplete'),
+                                    label: Text(
+                                      '미완료 ${_detail.targetItems.length - _detail.completedCount}',
+                                    ),
+                                    showCheckmark: false,
+                                    selected: _detail.onlyIncomplete,
+                                    onSelected: (_) => _detail.filter(true),
+                                  ),
+                                  if (_detail.returning)
+                                    TextButton.icon(
+                                      onPressed: canWrite
+                                          ? _manageTargets
+                                          : null,
+                                      icon: const Icon(Icons.tune, size: 18),
+                                      label: const Text('복귀 대상 관리'),
+                                    ),
+                                  if (_detail.returning)
+                                    TextButton.icon(
+                                      key: const Key('return-review-open'),
+                                      onPressed: canWrite
+                                          ? () => _openReturnReview()
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.checklist,
+                                        size: 18,
+                                      ),
+                                      label: const Text('체크리스트 한 번에 확인'),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    if (_detail.saveError != null)
-                      _ErrorNotice(
-                        message: _detail.saveError!,
-                        retry: busy ? null : _detail.load,
-                      ),
-                    Expanded(
-                      child: visible.isEmpty
-                          ? _Message(
-                              text: _detail.targetItems.isEmpty
+                      if (_detail.loadError != null)
+                        SliverToBoxAdapter(
+                          child: _ErrorNotice(
+                            message: _detail.loadError!,
+                            retry: busy ? null : _detail.load,
+                          ),
+                        ),
+                      if (_detail.saveError != null)
+                        SliverToBoxAdapter(
+                          child: _ErrorNotice(
+                            message: _detail.saveError!,
+                            retry: busy ? null : _detail.load,
+                          ),
+                        ),
+                      if (visible.isEmpty)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              _detail.targetItems.isEmpty
                                   ? (_detail.returning
                                         ? '복귀 대상 준비물이 없어요'
                                         : '무엇을 챙겨갈까요?\n준비물 이름과 수량을 등록해주세요.')
                                   : '미완료 준비물이 없어요.\n전체 목록에서 체크를 해제할 수 있어요.',
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                              itemCount: visible.length,
-                              separatorBuilder: (_, index) =>
-                                  const SizedBox(height: 8),
-                              itemBuilder: (context, index) {
-                                final item = visible[index];
-                                return Card(
-                                  child: ListTile(
-                                    leading: Semantics(
-                                      label:
-                                          '${item.name} ${_detail.returning ? '복귀' : '출발'} 완료',
-                                      child: Checkbox(
-                                        key: Key('check-${item.id}'),
-                                        value: item.isCheckedFor(_detail.stage),
-                                        onChanged: canWrite
-                                            ? (checked) => _detail.setChecked(
-                                                item.id,
-                                                checked!,
-                                              )
-                                            : null,
-                                      ),
-                                    ),
-                                    title: Text(item.name),
-                                    subtitle: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (_detail.returning)
-                                          Text(
-                                            item.isReturnOnly
-                                                ? '여행 중 추가 · 복귀 전용'
-                                                : '출발 체크: ${item.departureChecked ? '완료' : '미완료'}',
-                                          ),
-                                        if (item.memo.isNotEmpty)
-                                          Text(item.memo),
-                                      ],
-                                    ),
-                                    trailing: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text('${item.quantity}개'),
-                                        PopupMenuButton<String>(
-                                          key: Key('item-menu-${item.id}'),
-                                          enabled: canWrite,
-                                          onSelected: (value) {
-                                            if (value == 'edit') {
-                                              _editItem(item);
-                                            } else {
-                                              _deleteItem(item);
-                                            }
-                                          },
-                                          itemBuilder: (_) => const [
-                                            PopupMenuItem(
-                                              value: 'edit',
-                                              child: Text('수정'),
-                                            ),
-                                            PopupMenuItem(
-                                              value: 'delete',
-                                              child: Text('삭제'),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        )
+                      else
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+                          sliver: SliverList.separated(
+                            itemCount: visible.length,
+                            separatorBuilder: (_, index) => const Divider(),
+                            itemBuilder: (context, index) {
+                              final item = visible[index];
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  ChecklistItemTile(
+                                    key: ValueKey(item.id),
+                                    item: item,
+                                    stage: _detail.stage,
+                                    onChanged: canWrite
+                                        ? (checked) => _detail.setChecked(
+                                            item.id,
+                                            checked,
+                                          )
+                                        : null,
+                                    onEdit: canWrite
+                                        ? () => _editItem(item)
+                                        : null,
+                                    onDelete: canWrite
+                                        ? () => _deleteItem(item)
+                                        : null,
+                                    onAnalysisKind:
+                                        canWrite &&
+                                            widget.analysis != null &&
+                                            !widget.analysis!.writing
+                                        ? () => showAnalysisKindDialog(
+                                            context,
+                                            widget.analysis!,
+                                            widget.trip.id,
+                                            item,
+                                            _detail.stage,
+                                          )
+                                        : null,
                                   ),
-                                );
+                                  if (widget.analysis != null)
+                                    AnalysisResultRow(
+                                      analysis: widget.analysis!,
+                                      tripId: widget.trip.id,
+                                      stage: _detail.stage,
+                                      item: item,
+                                      enabled: canWrite,
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      if (widget.photos != null)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+                          sliver: SliverToBoxAdapter(
+                            child: PhotoSection(
+                              photos: widget.photos!,
+                              session: widget.controller,
+                              trip: _detail.trip,
+                              stage: _detail.stage,
+                              enabled: canWrite,
+                            ),
+                          ),
+                        )
+                      else
+                        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                      if (widget.analysis != null)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                          sliver: SliverToBoxAdapter(
+                            child: AnalysisSection(
+                              analysis: widget.analysis!,
+                              tripId: widget.trip.id,
+                              stage: _detail.stage,
+                              items: _detail.targetItems,
+                              enabled: canWrite,
+                              onAnalysisSaved: (overview) => _openReturnReview(
+                                generation: reviewGeneration,
+                                expectedAnalysis: overview,
+                              ),
+                              onItemsAdded: () async {
+                                if (!mounted || !widget.controller.active) {
+                                  return;
+                                }
+                                await widget.controller.load();
+                                if (!mounted || !widget.controller.active) {
+                                  return;
+                                }
+                                await _detail.load();
                               },
                             ),
-                    ),
-                  ],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: canWrite ? _add : null,
-            icon: const Icon(Icons.add),
-            label: Text(_detail.returning ? '복귀 준비물 추가' : '준비물 등록'),
-          ),
+          bottomNavigationBar: !_detail.hasLoaded
+              ? null
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface,
+                    border: Border(
+                      top: BorderSide(
+                        color: Theme.of(context).colorScheme.outlineVariant,
+                      ),
+                    ),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    minimum: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            widget.controller.mutating
+                                ? '저장 중…'
+                                : _detail.saveError != null
+                                ? '저장 실패 · 기존 체크 유지'
+                                : _detail.loadError != null
+                                ? '목록을 다시 불러와주세요'
+                                : '체크 자동 저장',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: _detail.saveError != null
+                                      ? Theme.of(context).colorScheme.error
+                                      : Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final recordButton = OutlinedButton.icon(
+                              key: const Key('save-record'),
+                              onPressed:
+                                  canWrite && _detail.targetItems.isNotEmpty
+                                  ? _saveRecord
+                                  : null,
+                              icon: const Icon(Icons.bookmark_border, size: 18),
+                              label: const Text('기록 저장'),
+                            );
+                            final addButton = FilledButton.icon(
+                              key: const Key('add-item'),
+                              onPressed: canWrite ? _add : null,
+                              icon: const Icon(Icons.add, size: 20),
+                              label: Text(
+                                _detail.returning ? '구입품 추가' : '준비물 추가',
+                              ),
+                            );
+                            if (MediaQuery.textScalerOf(context).scale(14) >
+                                20) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  recordButton,
+                                  const SizedBox(height: 8),
+                                  addButton,
+                                ],
+                              );
+                            }
+                            return Row(
+                              children: [
+                                Expanded(flex: 5, child: recordButton),
+                                const SizedBox(width: 12),
+                                Expanded(flex: 6, child: addButton),
+                              ],
+                            );
+                          },
+                        ),
+                        if (_detail.targetItems.isEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            '저장할 대상이 없어요',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
         ),
       );
     },

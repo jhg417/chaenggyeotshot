@@ -17,6 +17,8 @@ class ControlledUIRepository extends DelegatingRepository {
   Completer<void>? pendingDelete;
   bool failCheck = false;
   bool failDelete = false;
+  int departureCheckCalls = 0;
+  int returnCheckCalls = 0;
   @override
   Future<PackingItem> setDepartureChecked(
     String ownerId,
@@ -24,9 +26,21 @@ class ControlledUIRepository extends DelegatingRepository {
     int itemId,
     bool checked,
   ) async {
+    departureCheckCalls++;
     await pendingCheck?.future;
     if (failCheck) throw StateError('test disk failure');
     return super.setDepartureChecked(ownerId, tripId, itemId, checked);
+  }
+
+  @override
+  Future<PackingItem> setReturnChecked(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool checked,
+  ) {
+    returnCheckCalls++;
+    return super.setReturnChecked(ownerId, tripId, itemId, checked);
   }
 
   @override

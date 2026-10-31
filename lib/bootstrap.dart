@@ -2,16 +2,32 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
 import 'features/auth/auth_gateway.dart';
 import 'features/auth/firebase_auth_gateway.dart';
 import 'features/trips/trip_repository.dart';
+import 'theme/app_theme.dart';
+import 'features/photos/photo_coordinator.dart';
+import 'features/photos/photo_file_store.dart';
+import 'features/photos/photo_gateway.dart';
+import 'features/analysis/analysis_coordinator.dart';
+import 'features/analysis/analysis_gateway.dart';
+import 'features/analysis/analysis_image.dart';
+import 'features/analysis/firebase_analysis_gateway.dart';
 
 class _Dependencies {
-  const _Dependencies(this.auth, this.repository);
+  const _Dependencies(
+    this.auth,
+    this.repository,
+    this.photos,
+    this.createAnalysis,
+  );
   final AuthGateway auth;
   final SqliteTripRepository repository;
+  final PhotoCoordinator photos;
+  final AnalysisCoordinator Function(String ownerId) createAnalysis;
 }
 
 Future<_Dependencies> _initialize() async {
@@ -49,7 +65,26 @@ Future<_Dependencies> _initialize() async {
     await auth.useAuthEmulator(host, port);
   }
   final repository = await SqliteTripRepository.open();
-  return _Dependencies(FirebaseAuthGateway(auth), repository);
+  final photos = PhotoCoordinator(
+    repository: repository,
+    files: PhotoFileStore(await getApplicationDocumentsDirectory()),
+    gateway: ImagePickerPhotoGateway(),
+  );
+  const enableAI = bool.fromEnvironment('ENABLE_FIREBASE_AI');
+  final AnalysisGateway analysisGateway = enableAI && !emulator
+      ? FirebaseAnalysisGateway.forApp(app, auth)
+      : const UnavailableAnalysisGateway();
+  return _Dependencies(
+    FirebaseAuthGateway(auth),
+    repository,
+    photos,
+    (ownerId) => AnalysisCoordinator(
+      ownerId: ownerId,
+      repository: repository,
+      gateway: analysisGateway,
+      images: StoredAnalysisImageSource(photos.files),
+    ),
+  );
 }
 
 class BootstrapApp extends StatefulWidget {
@@ -69,11 +104,14 @@ class _BootstrapAppState extends State<BootstrapApp> {
         return ChaenggyeotshotApp(
           auth: dependencies.auth,
           repository: dependencies.repository,
+          photos: dependencies.photos,
+          createAnalysis: dependencies.createAnalysis,
         );
       }
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         title: '챙겼샷',
+        theme: buildAppTheme(),
         home: Scaffold(
           body: SafeArea(
             child: Center(

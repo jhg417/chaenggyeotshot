@@ -5,11 +5,20 @@ import '../trips/trip_models.dart';
 import '../trips/confirmation_dialog.dart';
 import 'inspection_record.dart';
 import 'record_controller.dart';
+import 'record_evidence_coordinator.dart';
+import 'record_evidence_models.dart';
+import 'record_evidence_widgets.dart';
 
 class RecordListPage extends StatefulWidget {
-  const RecordListPage({super.key, required this.session, this.tripId});
+  const RecordListPage({
+    super.key,
+    required this.session,
+    this.tripId,
+    this.evidence,
+  });
   final TripController session;
   final int? tripId;
+  final RecordEvidenceCoordinator? evidence;
   @override
   State<RecordListPage> createState() => _RecordListPageState();
 }
@@ -18,6 +27,7 @@ class _RecordListPageState extends State<RecordListPage> {
   late final _controller = RecordController(
     session: widget.session,
     tripId: widget.tripId,
+    evidence: widget.evidence,
   )..load();
   late final _changes = Listenable.merge([_controller, widget.session]);
   @override
@@ -29,8 +39,11 @@ class _RecordListPageState extends State<RecordListPage> {
   Future<void> _open(InspectionRecordSummary record) async {
     final deleted = await Navigator.of(context).push<int>(
       MaterialPageRoute(
-        builder: (_) =>
-            RecordDetailPage(session: widget.session, recordId: record.id),
+        builder: (_) => RecordDetailPage(
+          session: widget.session,
+          recordId: record.id,
+          evidence: widget.evidence,
+        ),
       ),
     );
     if (!mounted) return;
@@ -135,7 +148,7 @@ class _RecordListPageState extends State<RecordListPage> {
                                 '${record.tripName} · ${stageLabel(record.stage)}',
                               ),
                               subtitle: Text(
-                                '${recordTime(record)}\n완료 ${record.completedCount}/${record.targetCount}항목 · 미완료 ${record.incompleteCount}${record.sourceTripExists ? '' : '\n삭제된 여행의 기록'}',
+                                '${recordTime(record)}\n완료 ${record.completedCount}/${record.targetCount}항목 · 미완료 ${record.incompleteCount}${record.sourceTripExists ? '' : '\n삭제된 여행의 기록'}\n${record.evidenceError ? '기록 첨부 읽기 오류' : recordPhotoLabel(record.evidenceSummary?.photoStatus ?? RecordPhotoStatus.legacy)}',
                               ),
                               trailing: PopupMenuButton<String>(
                                 key: Key('record-menu-${record.id}'),
@@ -167,9 +180,11 @@ class RecordDetailPage extends StatefulWidget {
     super.key,
     required this.session,
     required this.recordId,
+    this.evidence,
   });
   final TripController session;
   final int recordId;
+  final RecordEvidenceCoordinator? evidence;
   @override
   State<RecordDetailPage> createState() => _RecordDetailPageState();
 }
@@ -178,6 +193,7 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
   late final _controller = RecordDetailController(
     session: widget.session,
     recordId: widget.recordId,
+    evidence: widget.evidence,
   )..load();
   late final _changes = Listenable.merge([_controller, widget.session]);
   bool _onlyIncomplete = false;
@@ -264,7 +280,12 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
                     const SizedBox(height: 12),
                     const Text('저장 당시 상태예요. 현재 점검과 다를 수 있어요'),
                     const SizedBox(height: 8),
-                    const Text('수동 점검 기록 · 사진 분석 포함 안 됨'),
+                    RecordEvidencePanel(
+                      evidence: record.evidence,
+                      evidenceError: record.evidenceError,
+                      session: widget.session,
+                      coordinator: widget.evidence,
+                    ),
                     const SizedBox(height: 16),
                     Text(
                       '완료 ${record.summary.completedCount} / ${record.summary.targetCount}항목 · 미완료 ${record.summary.incompleteCount}',
@@ -305,6 +326,7 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
                         item: item,
                         stage: record.summary.stage,
                         target: true,
+                        ai: record.evidence?.results[item.id],
                       ),
                     if (record.items.length > record.targets.length)
                       ExpansionTile(
@@ -335,10 +357,12 @@ class _RecordItem extends StatelessWidget {
     required this.item,
     required this.stage,
     required this.target,
+    this.ai,
   });
   final PackingItem item;
   final ChecklistStage stage;
   final bool target;
+  final RecordAiResult? ai;
   @override
   Widget build(BuildContext context) => Card(
     child: ListTile(
@@ -358,6 +382,7 @@ class _RecordItem extends StatelessWidget {
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (target) Text('직접 체크: ${item.isCheckedFor(stage) ? '완료' : '미완료'}'),
           if (!target)
             Text(
               stage == ChecklistStage.departure
@@ -369,6 +394,7 @@ class _RecordItem extends StatelessWidget {
           else if (stage == ChecklistStage.returning)
             Text('당시 출발 체크: ${item.departureChecked ? '완료' : '미완료'}'),
           if (item.memo.isNotEmpty) Text(item.memo),
+          if (target && ai != null) RecordAiResultView(result: ai!),
         ],
       ),
       trailing: Text('${item.quantity}개'),
@@ -397,4 +423,4 @@ class RecordError extends StatelessWidget {
 }
 
 String recordDeleteMessage(InspectionRecordSummary record) =>
-    '${record.tripName} · ${stageLabel(record.stage)} · ${recordTime(record)} 기록을 삭제할까요?\n이 기록만 삭제되며 현재 준비물과 출발·복귀 체크는 유지됩니다. 되돌릴 수 없습니다.';
+    '${record.tripName} · ${stageLabel(record.stage)} · ${recordTime(record)} 기록을 삭제할까요?\n이 기록의 보관 사진·판정도 삭제됩니다. 현재 여행·준비물·출발·복귀 체크·사진과 다른 기록은 유지됩니다. 되돌릴 수 없습니다.';

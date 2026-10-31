@@ -1,4 +1,5 @@
 import '../trips/trip_models.dart';
+import 'record_evidence_models.dart';
 
 class InspectionRecordSummary {
   const InspectionRecordSummary({
@@ -12,6 +13,8 @@ class InspectionRecordSummary {
     required this.targetCount,
     required this.completedCount,
     required this.sourceTripExists,
+    this.evidenceSummary,
+    this.evidenceError = false,
   });
   final int id,
       sourceTripId,
@@ -23,6 +26,8 @@ class InspectionRecordSummary {
   final String tripName;
   final ChecklistStage stage;
   final bool sourceTripExists;
+  final RecordEvidenceSummary? evidenceSummary;
+  final bool evidenceError;
   int get incompleteCount => targetCount - completedCount;
   double get progress => targetCount == 0 ? 0 : completedCount / targetCount;
 }
@@ -31,9 +36,13 @@ class InspectionRecordDetail {
   InspectionRecordDetail({
     required this.summary,
     required List<PackingItem> items,
+    this.evidence,
+    this.evidenceError = false,
   }) : items = List.unmodifiable(items);
   final InspectionRecordSummary summary;
   final List<PackingItem> items;
+  final RecordEvidence? evidence;
+  final bool evidenceError;
   List<PackingItem> get targets => items
       .where((item) => item.isTargetFor(summary.stage))
       .toList(growable: false);

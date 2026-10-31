@@ -4,9 +4,14 @@ import 'trip_models.dart';
 import 'trip_repository.dart';
 
 class TripController extends ChangeNotifier {
-  TripController({required this.ownerId, required this.repository});
+  TripController({
+    required this.ownerId,
+    required this.repository,
+    this.onTripDeleted,
+  });
   final String ownerId;
   final TripRepository repository;
+  final Future<void> Function()? onTripDeleted;
   List<Trip> trips = [];
   bool loading = false;
   bool mutating = false;
@@ -75,10 +80,16 @@ class TripController extends ChangeNotifier {
   Future<Trip> renameTrip(int tripId, String name) =>
       mutate(() => repository.updateTrip(ownerId, tripId, name), replaceTrip);
 
-  Future<void> deleteTrip(int tripId) => mutate<void>(
-    () => repository.deleteTrip(ownerId, tripId),
-    (_) => trips = List.unmodifiable(trips.where((trip) => trip.id != tripId)),
-  );
+  Future<void> deleteTrip(int tripId) async {
+    await mutate<void>(
+      () => repository.deleteTrip(ownerId, tripId),
+      (_) =>
+          trips = List.unmodifiable(trips.where((trip) => trip.id != tripId)),
+    );
+    try {
+      await onTripDeleted?.call();
+    } catch (_) {}
+  }
 
   Future<List<PackingItem>> listItems(int tripId) async {
     ensureActive();

@@ -7,13 +7,17 @@ import 'package:flutter/foundation.dart';
 import '../trips/trip_controller.dart';
 import '../trips/trip_models.dart';
 import '../trips/trip_repository.dart';
+import '../photos/photo_file_store.dart';
 import 'inspection_record.dart';
+import 'record_evidence_coordinator.dart';
+import 'record_evidence_models.dart';
 
 class RecordSaveAttempt {
   RecordSaveAttempt({
     required this.session,
     required this.tripId,
     required this.stage,
+    this.evidence,
   }) : requestKey = base64UrlEncode(
          List.generate(24, (_) => Random.secure().nextInt(256)),
        );
@@ -21,20 +25,120 @@ class RecordSaveAttempt {
   final int tripId;
   final ChecklistStage stage;
   final String requestKey;
-  Future<InspectionRecordDetail> save() => session.mutate(
-    () => session.repository.saveInspectionRecord(
+  final RecordEvidenceCoordinator? evidence;
+  RecordEvidenceDraft? draft;
+  String? _photoToken;
+  bool _disposed = false;
+  int _generation = 0;
+  bool get _active =>
+      !_disposed && session.active && (evidence?.active ?? true);
+  void _ensureCurrent(int generation) {
+    if (!_active || generation != _generation) {
+      throw const RecordEvidenceSessionChanged();
+    }
+  }
+
+  Future<RecordEvidenceDraft?> prepare() async {
+    final service = evidence;
+    if (service == null) return null;
+    final generation = _generation;
+    _ensureCurrent(generation);
+    final receipt = await service.repository.findInspectionRecordByRequest(
       session.ownerId,
       tripId,
       stage,
       requestKey,
-    ),
+    );
+    _ensureCurrent(generation);
+    if (receipt != null) return draft;
+    final prepared = await service.repository.prepareRecordEvidence(
+      session.ownerId,
+      tripId,
+      stage,
+    );
+    _ensureCurrent(generation);
+    draft = prepared;
+    return prepared;
+  }
+
+  Future<RecordEvidenceDraft?> refresh() async {
+    ++_generation;
+    draft = null;
+    _releasePhoto();
+    return prepare();
+  }
+
+  Future<InspectionRecordDetail> save({bool omitPhoto = false}) =>
+      _save(omitPhoto);
+
+  Future<InspectionRecordDetail> _save(bool omitPhoto) => session.mutate(
+    () async {
+      final generation = _generation;
+      _ensureCurrent(generation);
+      final service = evidence;
+      if (service == null) {
+        return session.repository.saveInspectionRecord(
+          session.ownerId,
+          tripId,
+          stage,
+          requestKey,
+        );
+      }
+      // Lookup always precedes fresh preparation, including explicit omission.
+      final receipt = await service.repository.findInspectionRecordByRequest(
+        session.ownerId,
+        tripId,
+        stage,
+        requestKey,
+      );
+      _ensureCurrent(generation);
+      if (receipt != null) {
+        _releasePhoto();
+        return receipt;
+      }
+      if (draft == null) await prepare();
+      _ensureCurrent(generation);
+      final prepared = draft!;
+      if (!omitPhoto && prepared.photo != null && _photoToken == null) {
+        _photoToken = newPhotoToken();
+        service.files.protect(_photoToken!);
+      }
+      final result = await service.save(
+        prepared,
+        requestKey,
+        photoToken: _photoToken,
+        omitPhoto: omitPhoto,
+        isCurrent: () => _active && generation == _generation,
+      );
+      _ensureCurrent(generation);
+      _releasePhoto();
+      unawaited(service.cleanup());
+      return result;
+    },
     (_) {},
   );
+
+  void _releasePhoto() {
+    final token = _photoToken;
+    _photoToken = null;
+    if (token != null) evidence?.files.release(token);
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    ++_generation;
+    draft = null;
+    _releasePhoto();
+    final service = evidence;
+    if (service != null) unawaited(service.cleanup());
+  }
 }
 
 class RecordController extends ChangeNotifier {
-  RecordController({required this.session, this.tripId});
+  RecordController({required this.session, this.tripId, this.evidence});
   final TripController session;
+  final RecordEvidenceCoordinator? evidence;
   final int? tripId;
   ChecklistStage? stage;
   List<InspectionRecordSummary> records = [];
@@ -43,7 +147,8 @@ class RecordController extends ChangeNotifier {
   String? error;
   bool _disposed = false;
   int _generation = 0;
-  bool get _active => !_disposed && session.active;
+  bool get _active =>
+      !_disposed && session.active && (evidence?.active ?? true);
   Future<void> changeStage(ChecklistStage? selected) async {
     if (!_active || session.mutating || stage == selected) return;
     stage = selected;
@@ -111,6 +216,11 @@ class RecordController extends ChangeNotifier {
     loadingMore = false;
     await session.mutate(
       () =>
+          evidence?.delete(
+            session.ownerId,
+            recordId,
+            isCurrent: () => _active,
+          ) ??
           session.repository.deleteInspectionRecord(session.ownerId, recordId),
       (_) {
         if (!_active) return;
@@ -134,15 +244,21 @@ class RecordController extends ChangeNotifier {
 }
 
 class RecordDetailController extends ChangeNotifier {
-  RecordDetailController({required this.session, required this.recordId});
+  RecordDetailController({
+    required this.session,
+    required this.recordId,
+    this.evidence,
+  });
   final TripController session;
+  final RecordEvidenceCoordinator? evidence;
   final int recordId;
   InspectionRecordDetail? record;
   bool loading = false, deleted = false;
   String? error;
   bool _disposed = false;
   int _generation = 0;
-  bool get _active => !_disposed && session.active;
+  bool get _active =>
+      !_disposed && session.active && (evidence?.active ?? true);
   Future<void> load() async {
     if (!_active || deleted || session.mutating) return;
     final generation = ++_generation;
@@ -174,6 +290,11 @@ class RecordDetailController extends ChangeNotifier {
     loading = false;
     await session.mutate(
       () =>
+          evidence?.delete(
+            session.ownerId,
+            recordId,
+            isCurrent: () => _active,
+          ) ??
           session.repository.deleteInspectionRecord(session.ownerId, recordId),
       (_) {
         if (!_active) return;

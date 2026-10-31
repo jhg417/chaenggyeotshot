@@ -130,7 +130,7 @@ void main() {
         final delayed = DelayedWriteRepository(repository, fail: fail);
         await start(tester, storage: delayed, loggedIn: true);
         await createTrip(tester);
-        await tester.tap(find.text('준비물 등록'));
+        await tester.tap(find.byKey(const Key('add-item')));
         await tester.pumpAndSettle();
         await tester.enterText(find.byKey(const Key('item-name')), '수건');
         await tester.tap(find.text('저장'));
@@ -224,7 +224,7 @@ void main() {
   ) async {
     await start(tester, loggedIn: true);
     await createTrip(tester);
-    await tester.tap(find.text('준비물 등록'));
+    await tester.tap(find.byKey(const Key('add-item')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('item-name')), ' 충전기 ');
     await tester.enterText(find.byKey(const Key('item-quantity')), '0');
@@ -266,7 +266,7 @@ void main() {
       loggedIn: true,
     );
     await createTrip(tester);
-    await tester.tap(find.text('준비물 등록'));
+    await tester.tap(find.byKey(const Key('add-item')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('item-name')), '여권');
     await tester.tap(find.text('저장'));
@@ -283,7 +283,7 @@ void main() {
   ) async {
     await start(tester, loggedIn: true);
     await createTrip(tester);
-    await tester.tap(find.text('준비물 등록'));
+    await tester.tap(find.byKey(const Key('add-item')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('item-name')), '개인 메모');
     auth.switchTo('bob');

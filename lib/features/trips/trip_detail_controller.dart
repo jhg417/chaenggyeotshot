@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'trip_controller.dart';
 import 'trip_models.dart';
 import 'trip_repository.dart';
+import 'return_review_models.dart';
 
 class TripDetailController extends ChangeNotifier {
   TripDetailController({required this.session, required this.trip});
@@ -17,6 +18,8 @@ class TripDetailController extends ChangeNotifier {
   String? saveError;
   bool _disposed = false;
   int _generation = 0;
+  int _returnReviewGeneration = 0;
+  ReturnCheckReview? _returnReview;
   bool get _active => !_disposed && session.active;
   ChecklistStage stage = ChecklistStage.departure;
   bool get returning => stage == ChecklistStage.returning;
@@ -32,6 +35,7 @@ class TripDetailController extends ChangeNotifier {
 
   void changeStage(ChecklistStage selected) {
     if (!_active || session.mutating || deleted || stage == selected) return;
+    invalidateReturnReviews();
     stage = selected;
     onlyIncomplete = false;
     saveError = null;
@@ -66,6 +70,75 @@ class TripDetailController extends ChangeNotifier {
     if (!_active) return;
     onlyIncomplete = incomplete;
     notifyListeners();
+  }
+
+  void invalidateReturnReviews() {
+    ++_returnReviewGeneration;
+    _returnReview = null;
+  }
+
+  ReturnCheckReviewRepository get _returnReviewRepository {
+    final repository = session.repository;
+    if (repository is! ReturnCheckReviewRepository) {
+      throw const RegistrationException(
+        '복귀 체크를 한 번에 저장할 수 없어요. 개별 체크를 이용해주세요.',
+      );
+    }
+    return repository as ReturnCheckReviewRepository;
+  }
+
+  Future<ReturnCheckReview> prepareReturnReview() async {
+    session.ensureActive();
+    if (!_active || deleted || !returning) {
+      throw const ReturnReviewStaleException();
+    }
+    if (!hasLoaded) throw const RegistrationException('준비물 목록을 먼저 불러와주세요.');
+    if (session.mutating) {
+      throw const RegistrationException('저장 중이에요. 잠시 기다려주세요.');
+    }
+    invalidateReturnReviews();
+    final generation = _returnReviewGeneration;
+    final review = await _returnReviewRepository.prepareReturnReview(
+      session.ownerId,
+      trip.id,
+    );
+    if (!_active ||
+        deleted ||
+        !returning ||
+        session.mutating ||
+        generation != _returnReviewGeneration) {
+      throw const ReturnReviewStaleException();
+    }
+    _returnReview = review;
+    return review;
+  }
+
+  Future<void> applyReturnReview(
+    ReturnCheckReview review,
+    Map<int, bool> choices,
+  ) async {
+    final generation = _returnReviewGeneration;
+    bool current() =>
+        _active &&
+        !deleted &&
+        returning &&
+        identical(_returnReview, review) &&
+        generation == _returnReviewGeneration &&
+        review.ownerId == session.ownerId &&
+        review.tripId == trip.id;
+    if (!current()) throw const ReturnReviewStaleException();
+    final selected = Map<int, bool>.unmodifiable(choices);
+    await _write(
+      () => _returnReviewRepository.applyReturnReview(
+        review,
+        selected,
+        isCurrent: current,
+      ),
+      (saved) {
+        if (!current()) throw const ReturnReviewStaleException();
+        _applyItems(saved);
+      },
+    );
   }
 
   void _applyItems(List<PackingItem> updated) {
@@ -211,6 +284,7 @@ class TripDetailController extends ChangeNotifier {
 
   @override
   void dispose() {
+    invalidateReturnReviews();
     _disposed = true;
     ++_generation;
     super.dispose();

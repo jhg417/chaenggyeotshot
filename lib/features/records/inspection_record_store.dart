@@ -39,7 +39,7 @@ class _InspectionRecordStore {
   }
 
   static const _select =
-      '''SELECT r.*, EXISTS(SELECT 1 FROM trips t WHERE t.id=r.source_trip_id AND t.owner_id=r.owner_id) AS source_trip_exists FROM inspection_records r''';
+      '''SELECT r.*, e.evidence_format, e.photo_status, e.photo_token, EXISTS(SELECT 1 FROM trips t WHERE t.id=r.source_trip_id AND t.owner_id=r.owner_id) AS source_trip_exists FROM inspection_records r LEFT JOIN inspection_record_evidence e ON e.record_id=r.id''';
 
   Future<InspectionRecordDetail> save(
     String ownerId,
@@ -48,28 +48,21 @@ class _InspectionRecordStore {
     String requestKey,
   ) async {
     SqliteTripRepository._validateOwner(ownerId);
-    if (requestKey.trim().isEmpty) {
-      throw const RegistrationException('저장 요청을 다시 열어주세요.');
-    }
     return db.transaction((txn) async {
-      final existing = await txn.query(
-        'inspection_records',
-        where: 'owner_id=? AND request_key=?',
-        whereArgs: [ownerId, requestKey],
+      final existing = await _RecordEvidenceStore._find(
+        txn,
+        ownerId,
+        tripId,
+        stage,
+        requestKey,
       );
-      if (existing.isNotEmpty) {
-        final row = existing.single;
-        if (row['source_trip_id'] != tripId || row['stage'] != stage.name) {
-          throw const RegistrationException('다른 기록에 사용한 저장 요청이에요.');
-        }
-        return _detail(txn, ownerId, row['id'] as int);
-      }
+      if (existing != null) return existing;
+      await SqliteTripRepository._checkTrip(txn, ownerId, tripId);
       final trips = await txn.query(
         'trips',
         where: 'id=? AND owner_id=?',
         whereArgs: [tripId, ownerId],
       );
-      if (trips.length != 1) throw const TripAccessException();
       final rows = await txn.query(
         'packing_items',
         where: 'trip_id=?',
@@ -79,57 +72,71 @@ class _InspectionRecordStore {
       final items = rows
           .map(SqliteTripRepository._itemFromRow)
           .toList(growable: false);
-      final targets = items
-          .where((item) => item.isTargetFor(stage))
-          .toList(growable: false);
-      if (targets.isEmpty) {
-        throw const RegistrationException(
-          '저장할 대상이 없어요. 준비물이나 복귀 대상을 먼저 추가해주세요.',
-        );
-      }
-      final now = DateTime.now();
-      final done = targets.where((item) => item.isCheckedFor(stage)).length;
-      final id = await txn.insert('inspection_records', {
-        'owner_id': ownerId,
-        'source_trip_id': tripId,
-        'trip_name': trips.single['name'],
-        'stage': stage.name,
-        'saved_at_utc_ms': now.millisecondsSinceEpoch,
-        'saved_offset_minutes': now.timeZoneOffset.inMinutes,
-        'total_item_count': items.length,
-        'target_count': targets.length,
-        'completed_count': done,
-        'request_key': requestKey,
-      });
-      final batch = txn.batch();
-      for (final (position, row) in rows.indexed) {
-        final values = Map<String, Object?>.from(row)
-          ..remove('id')
-          ..remove('trip_id');
-        batch.insert('inspection_record_items', {
-          'record_id': id,
-          'position': position,
-          'source_item_id': row['id'],
-          ...values,
-        });
-      }
-      await batch.commit(noResult: true);
-      return InspectionRecordDetail(
-        summary: InspectionRecordSummary(
-          id: id,
-          sourceTripId: tripId,
-          tripName: trips.single['name'] as String,
-          stage: stage,
-          savedAtUtcMs: now.millisecondsSinceEpoch,
-          savedOffsetMinutes: now.timeZoneOffset.inMinutes,
-          totalItemCount: items.length,
-          targetCount: targets.length,
-          completedCount: done,
-          sourceTripExists: true,
-        ),
-        items: items,
+      final id = await _insertSnapshot(
+        txn,
+        ownerId,
+        tripId,
+        stage,
+        requestKey,
+        trips.single['name'] as String,
+        items,
       );
+      await txn.insert('inspection_record_evidence', {
+        'record_id': id,
+        'evidence_format': 0,
+        'photo_status': 'legacy',
+      });
+      return _detail(txn, ownerId, id);
     });
+  }
+
+  static Future<int> _insertSnapshot(
+    DatabaseExecutor txn,
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    String requestKey,
+    String tripName,
+    List<PackingItem> items,
+  ) async {
+    final targets = items
+        .where((item) => item.isTargetFor(stage))
+        .toList(growable: false);
+    if (targets.isEmpty) {
+      throw const RegistrationException('저장할 대상이 없어요. 준비물이나 복귀 대상을 먼저 추가해주세요.');
+    }
+    final now = DateTime.now();
+    final id = await txn.insert('inspection_records', {
+      'owner_id': ownerId,
+      'source_trip_id': tripId,
+      'trip_name': tripName,
+      'stage': stage.name,
+      'saved_at_utc_ms': now.millisecondsSinceEpoch,
+      'saved_offset_minutes': now.timeZoneOffset.inMinutes,
+      'total_item_count': items.length,
+      'target_count': targets.length,
+      'completed_count': targets
+          .where((item) => item.isCheckedFor(stage))
+          .length,
+      'request_key': requestKey,
+    });
+    final batch = txn.batch();
+    for (final (position, item) in items.indexed) {
+      batch.insert('inspection_record_items', {
+        'record_id': id,
+        'position': position,
+        'source_item_id': item.id,
+        'name': item.name,
+        'quantity': item.quantity,
+        'memo': item.memo,
+        'departure_checked': item.departureChecked ? 1 : 0,
+        'return_checked': item.returnChecked ? 1 : 0,
+        'return_target': item.returnTarget ? 1 : 0,
+        'is_return_only': item.isReturnOnly ? 1 : 0,
+      });
+    }
+    await batch.commit(noResult: true);
+    return id;
   }
 
   Future<RecordPage> list(
@@ -216,7 +223,26 @@ class _InspectionRecordStore {
             summary.completedCount) {
       throw const FormatException('Invalid record counts');
     }
-    return InspectionRecordDetail(summary: summary, items: items);
+    try {
+      final evidence = await _RecordEvidenceStore.read(
+        txn,
+        summary,
+        items,
+        ownerId,
+      );
+      return InspectionRecordDetail(
+        summary: summary,
+        items: items,
+        evidence: evidence,
+      );
+    } on Object {
+      // Attachment corruption must not hide the independent check snapshot.
+      return InspectionRecordDetail(
+        summary: summary,
+        items: items,
+        evidenceError: true,
+      );
+    }
   }
 
   static InspectionRecordSummary _summary(Map<String, Object?> row) {
@@ -229,7 +255,16 @@ class _InspectionRecordStore {
     if (target < 1 || target > total || done < 0 || done > target) {
       throw const FormatException('Invalid record counts');
     }
+    RecordEvidenceSummary? evidenceSummary;
+    var evidenceError = false;
+    try {
+      evidenceSummary = _RecordEvidenceStore._summary(row);
+    } on Object {
+      evidenceError = true;
+    }
     return InspectionRecordSummary(
+      evidenceSummary: evidenceSummary,
+      evidenceError: evidenceError,
       id: row['id'] as int,
       sourceTripId: row['source_trip_id'] as int,
       tripName: row['trip_name'] as String,
@@ -244,15 +279,6 @@ class _InspectionRecordStore {
   }
 
   Future<void> delete(String ownerId, int id) async {
-    SqliteTripRepository._validateOwner(ownerId);
-    await db.transaction((txn) async {
-      SqliteTripRepository._requireChanged(
-        await txn.delete(
-          'inspection_records',
-          where: 'id=? AND owner_id=?',
-          whereArgs: [id, ownerId],
-        ),
-      );
-    });
+    await _RecordEvidenceStore(db).delete(ownerId, id);
   }
 }

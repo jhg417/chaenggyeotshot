@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 
+import '../photos/photo_models.dart';
 import '../trips/trip_detail_controller.dart';
 import '../trips/trip_repository.dart';
 import 'inspection_record.dart';
 import 'record_controller.dart';
+import 'record_evidence_coordinator.dart';
+import 'record_evidence_models.dart';
 
 class SaveRecordDialog extends StatefulWidget {
-  const SaveRecordDialog({super.key, required this.detail});
+  const SaveRecordDialog({super.key, required this.detail, this.evidence});
   final TripDetailController detail;
+  final RecordEvidenceCoordinator? evidence;
   @override
   State<SaveRecordDialog> createState() => _SaveRecordDialogState();
 }
@@ -17,26 +21,102 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
     session: widget.detail.session,
     tripId: widget.detail.trip.id,
     stage: widget.detail.stage,
+    evidence: widget.evidence,
   );
   late final _name = widget.detail.trip.name;
   late final _targets = List.of(widget.detail.targetItems);
   bool _busy = false;
+  bool _preparing = false;
+  bool _photoFailed = false;
+  bool _invalidated = false;
   String? _error;
-  Future<void> _save() async {
-    if (_busy) return;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.detail.addListener(_detailChanged);
+    if (widget.evidence != null) _prepare();
+  }
+
+  void _detailChanged() {
+    if (_invalidated ||
+        (widget.detail.stage == _attempt.stage && !widget.detail.deleted)) {
+      return;
+    }
+    _invalidated = true;
+    _attempt.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  Future<void> _prepare() async {
+    setState(() {
+      _preparing = true;
+      _error = null;
+    });
+    try {
+      await _attempt.prepare();
+      if (mounted && widget.detail.session.active) {
+        setState(() => _preparing = false);
+      }
+    } catch (_) {
+      if (mounted && widget.detail.session.active) {
+        setState(() {
+          _preparing = false;
+          _error = '저장 요약을 불러오지 못했어요. 다시 시도해주세요.';
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.detail.removeListener(_detailChanged);
+    _attempt.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save({bool omitPhoto = false}) async {
+    if (_busy || _preparing || _invalidated || !widget.detail.session.active) {
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final record = await _attempt.save();
-      if (mounted) Navigator.of(context).pop(record);
+      final record = await _attempt.save(omitPhoto: omitPhoto);
+      if (mounted && widget.detail.session.active) {
+        Navigator.of(context).pop(record);
+      }
+    } on RecordEvidenceChanged {
+      try {
+        await _attempt.refresh();
+        if (mounted && widget.detail.session.active) {
+          setState(() {
+            _busy = false;
+            _photoFailed = false;
+            _error = '점검 상태가 바뀌었어요. 최신 요약을 확인한 뒤 다시 저장해주세요.';
+          });
+        }
+      } catch (_) {
+        if (mounted && widget.detail.session.active) {
+          setState(() {
+            _busy = false;
+            _error = '최신 요약을 불러오지 못했어요. 다시 시도해주세요.';
+          });
+        }
+      }
     } catch (failure) {
-      if (mounted) {
+      if (mounted && widget.detail.session.active) {
         setState(() {
           _busy = false;
+          _photoFailed = failure is PhotoFailure;
           _error = failure is RegistrationException
               ? failure.message
+              : failure is PhotoFailure
+              ? '사진을 보관하지 못했어요. 다시 시도하거나 사진 제외를 선택해주세요. 유효한 사진 판정 텍스트는 유지돼요.'
               : '기록을 저장하지 못했어요. 다시 시도해주세요.';
         });
       }
@@ -45,51 +125,82 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final incomplete = _targets
+    final draft = _attempt.draft;
+    final targets = draft?.targets ?? _targets;
+    final incomplete = targets
         .where((item) => !item.isCheckedFor(_attempt.stage))
         .toList(growable: false);
+    final evidence = draft?.evidence;
+    final disabled =
+        _busy || _preparing || _invalidated || !widget.detail.session.active;
     return PopScope(
       canPop: !_busy,
       child: AlertDialog(
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         title: Text('${stageLabel(_attempt.stage)} 기록 저장'),
-        content: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * .55,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(_name),
-                const SizedBox(height: 12),
-                Text(
-                  '대상 ${_targets.length}항목 · 완료 ${_targets.length - incomplete.length} · 미완료 ${incomplete.length}',
-                ),
-                const SizedBox(height: 12),
-                const Text('현재 상태를 기록으로 보관해요. 현재 체크는 바뀌지 않아요.'),
-                if (incomplete.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  Text('미완료 ${incomplete.length}항목이 남아 있어요'),
-                  for (final item in incomplete)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text('• ${item.name}'),
-                    ),
-                ],
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 16),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-              ],
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(draft?.tripName ?? _name),
+            const SizedBox(height: 12),
+            Text(
+              '대상 ${targets.length}항목 · 완료 ${targets.length - incomplete.length} · 미완료 ${incomplete.length}',
             ),
-          ),
+            const SizedBox(height: 12),
+            const Text('현재 상태를 기록으로 보관해요. 현재 체크는 바뀌지 않아요.'),
+            const SizedBox(height: 8),
+            if (_preparing)
+              const Text('저장 요약을 확인하는 중…')
+            else if (evidence != null) ...[
+              Text(
+                draft!.photo == null
+                    ? '사진 없음 · 직접 체크 기록을 저장해요'
+                    : '${stageLabel(_attempt.stage)} 사진 1장 포함 · ${(draft.photo!.info.byteLength / (1024 * 1024)).toStringAsFixed(1)} MiB',
+              ),
+              Text(
+                '유효 사진 판정 ${evidence.resultCount}항목 · 미분석/지원 외 ${targets.length - evidence.resultCount}항목',
+              ),
+              const Text('사진과 판정은 저장 당시 복사본이에요. 이후 결과로 기록이 바뀌지 않아요.'),
+              if (evidence.comparisonState == 'pending' ||
+                  evidence.discoveryState == 'pending')
+                const Text('새 결과는 아직 저장되지 않았어요. 현재 저장된 판정만 기록해요.'),
+            ] else if (widget.evidence == null) ...[
+              const Text('점검 기록에는 체크 상태만 저장돼요. 사진은 포함되지 않아요.'),
+              const Text('AI 사진 판정과 사용자 수정값도 점검 기록에 포함되지 않아요.'),
+            ],
+            if (incomplete.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text('미완료 ${incomplete.length}항목이 남아 있어요'),
+              for (final item in incomplete)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('• ${item.name}'),
+                ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 16),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+              if (widget.evidence != null && draft == null)
+                TextButton(
+                  onPressed: disabled ? null : _prepare,
+                  child: const Text('요약 다시 불러오기'),
+                ),
+            ],
+            if (_photoFailed)
+              TextButton(
+                key: const Key('record-omit-photo'),
+                onPressed: disabled ? null : () => _save(omitPhoto: true),
+                child: const Text('사진 제외하고 저장'),
+              ),
+          ],
         ),
         actions: [
           TextButton(
@@ -97,7 +208,10 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
             child: const Text('취소'),
           ),
           FilledButton(
-            onPressed: _busy ? null : _save,
+            key: const Key('record-confirm-save'),
+            onPressed: disabled || (widget.evidence != null && draft == null)
+                ? null
+                : _save,
             child: Text(
               _busy
                   ? '기록 저장 중…'

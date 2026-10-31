@@ -27,6 +27,17 @@ class _FixtureAuth implements AuthGateway {
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  Future<void> waitForNative(
+    WidgetTester tester,
+    bool Function() condition,
+  ) async {
+    for (var frame = 0; frame < 200; frame++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (condition()) return;
+    }
+    fail('Native UI did not finish its pending save');
+  }
+
   testWidgets(
     'native v2 upgrade preserves departure and persists independent return settings',
     (tester) async {
@@ -95,6 +106,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text(trip.name));
         await tester.pumpAndSettle();
+        await binding.convertFlutterSurfaceToImage();
+        await tester.pumpAndSettle();
+        await File(path.join(folder, 'teal-departure-preview.png'))
+            .writeAsBytes(await binding.takeScreenshot('teal-departure'));
         await tester.tap(find.byKey(const Key('stage-return')));
         await tester.pumpAndSettle();
         expect(find.text('출발 체크: 완료'), findsOneWidget);
@@ -102,14 +117,31 @@ void main() {
           tester.widget<Checkbox>(find.byKey(Key('check-${towel.id}'))).value,
           isFalse,
         );
-        await tester.tap(find.byKey(Key('check-${towel.id}')));
+        await tester.tap(find.text('수건'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('복귀 준비물 추가'));
+        await waitForNative(
+          tester,
+          () =>
+              tester
+                  .widget<FilledButton>(find.byKey(const Key('add-item')))
+                  .onPressed !=
+              null,
+        );
+        await tester.tap(find.byKey(const Key('add-item')));
         await tester.pumpAndSettle();
         await tester.enterText(find.byKey(const Key('item-name')), '기념품');
         await tester.tap(find.text('저장'));
         await tester.pumpAndSettle();
+        await waitForNative(
+          tester,
+          () => find.byKey(const Key('item-name')).evaluate().isEmpty,
+        );
         final only = (await repo.listItems('alice', trip.id)).last;
+        await tester.scrollUntilVisible(
+          find.byKey(Key('item-menu-${only.id}')),
+          120,
+          scrollable: find.byType(Scrollable).last,
+        );
         await tester.tap(find.byKey(Key('item-menu-${only.id}')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('수정'));
@@ -119,19 +151,37 @@ void main() {
         );
         final nameLabel = tester.getRect(find.text('준비물 이름'));
         expect(nameLabel.top, greaterThanOrEqualTo(guidance.bottom + 8));
-        await binding.convertFlutterSurfaceToImage();
         await tester.pumpAndSettle();
         await File(path.join(folder, 'return-editor-preview.png'))
             .writeAsBytes(await binding.takeScreenshot('return-only-editor'));
         await tester.enterText(find.byKey(const Key('item-quantity')), '2');
         await tester.tap(find.text('저장'));
         await tester.pumpAndSettle();
+        await waitForNative(
+          tester,
+          () => find.byKey(const Key('item-name')).evaluate().isEmpty,
+        );
         expect((await repo.listItems('alice', trip.id)).last.quantity, 2);
 
+        await tester.scrollUntilVisible(
+          find.text('복귀 대상 관리'),
+          -140,
+          scrollable: find.byType(Scrollable).last,
+        );
         await tester.tap(find.text('복귀 대상 관리'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(Key('return-target-${towel.id}')));
         await tester.pumpAndSettle();
+        await repo.listItems('alice', trip.id);
+        await tester.pumpAndSettle();
+        await waitForNative(
+          tester,
+          () =>
+              tester
+                  .widget<TextButton>(find.widgetWithText(TextButton, '닫기'))
+                  .onPressed !=
+              null,
+        );
         await tester.tap(find.text('닫기'));
         await tester.pumpAndSettle();
         expect(find.text('수건'), findsNothing);
@@ -139,16 +189,51 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(Key('return-target-${towel.id}')));
         await tester.pumpAndSettle();
+        await repo.listItems('alice', trip.id);
+        await tester.pumpAndSettle();
+        await waitForNative(
+          tester,
+          () =>
+              tester
+                  .widget<TextButton>(find.widgetWithText(TextButton, '닫기'))
+                  .onPressed !=
+              null,
+        );
         await tester.tap(find.text('닫기'));
         await tester.pumpAndSettle();
         expect(
           tester.widget<Checkbox>(find.byKey(Key('check-${towel.id}'))).value,
           isTrue,
         );
+        // The bulk-review action adds height above the lazy item list. Scroll
+        // the return-only row into view before asserting its visible badge.
+        expect(
+          (await repo.listItems(
+            'alice',
+            trip.id,
+          )).singleWhere((item) => item.id == only.id).isReturnOnly,
+          isTrue,
+        );
+        await tester.scrollUntilVisible(
+          find.byKey(Key('check-${only.id}')),
+          140,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.pumpAndSettle();
         expect(find.text('여행 중 추가 · 복귀 전용'), findsOneWidget);
         await tester.pumpAndSettle();
         await File(path.join(folder, 'return-preview.png'))
             .writeAsBytes(await binding.takeScreenshot('return-checklist'));
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('stage-departure')),
+          -140,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await Scrollable.ensureVisible(
+          tester.element(find.byKey(const Key('stage-departure'))),
+          alignment: .5,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('stage-departure')));
         await tester.pumpAndSettle();
         expect(find.text('기념품'), findsNothing);

@@ -45,7 +45,7 @@ void main() {
       var repo = await SqliteTripRepository.open(databasePath: file);
       try {
         final opened = await databaseFactory.openDatabase(file);
-        expect(await opened.getVersion(), 4);
+        expect(await opened.getVersion(), 8);
         expect([
           await opened.query('trips', orderBy: 'id'),
           await opened.query('packing_items', orderBy: 'id'),
@@ -144,6 +144,7 @@ void main() {
           [saved.totalItemCount, saved.targetCount, saved.completedCount],
           [3, 2, 1],
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('기록 보기'));
         await tester.pumpAndSettle();
         expect(find.byType(Checkbox), findsNothing);

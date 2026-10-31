@@ -73,7 +73,7 @@ void main() {
     'return-only add exclusion reinclude editing and deletion remain reachable',
     (t) async {
       await start(t);
-      await t.tap(find.text('복귀 준비물 추가'));
+      await t.tap(find.byKey(const Key('add-item')));
       await t.pumpAndSettle();
       expect(find.textContaining('출발 목록에는 추가되지 않아요'), findsOneWidget);
       await t.enterText(find.byKey(const Key('item-name')), '기념품');

@@ -1,10 +1,26 @@
+import 'dart:convert';
+
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
 import 'trip_models.dart';
+import 'return_review_models.dart';
 import '../records/inspection_record.dart';
+import '../records/record_evidence_models.dart';
+import '../records/record_evidence_repository.dart';
+import '../photos/photo_models.dart';
+import '../photos/photo_repository.dart';
+import '../analysis/analysis_models.dart';
+import '../analysis/analysis_repository.dart';
+import '../analysis/discovery_models.dart';
+import '../analysis/discovery_repository.dart';
 
 part '../records/inspection_record_store.dart';
+part '../records/record_evidence_store.dart';
+part '../photos/photo_store.dart';
+part '../analysis/analysis_store.dart';
+part '../analysis/discovery_store.dart';
+part 'return_review_store.dart';
 
 class RegistrationException implements Exception {
   const RegistrationException(this.message);
@@ -82,10 +98,159 @@ abstract interface class TripRepository {
   Future<void> deleteInspectionRecord(String ownerId, int recordId);
 }
 
-class SqliteTripRepository implements TripRepository {
+class SqliteTripRepository
+    implements
+        TripRepository,
+        PhotoRepository,
+        AnalysisRepository,
+        DepartureDiscoveryRepository,
+        ReturnCheckReviewRepository,
+        RecordEvidenceRepository {
   SqliteTripRepository._(this._database);
   final Database _database;
   late final _records = _InspectionRecordStore(_database);
+  late final _evidence = _RecordEvidenceStore(_database);
+  @override
+  Future<InspectionRecordDetail?> findInspectionRecordByRequest(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    String requestKey,
+  ) => _evidence.find(ownerId, tripId, stage, requestKey);
+  @override
+  Future<RecordEvidenceDraft> prepareRecordEvidence(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+  ) => _evidence.prepare(ownerId, tripId, stage);
+  @override
+  Future<InspectionRecordDetail> saveInspectionRecordEvidence(
+    RecordEvidenceDraft draft,
+    String requestKey, {
+    String? photoToken,
+    RecordPhotoStatus? photoStatus,
+    required bool Function() isCurrent,
+  }) => _evidence.save(draft, requestKey, photoToken, photoStatus, isCurrent);
+  @override
+  Future<Set<String>> allRecordPhotoTokens() => _evidence.tokens();
+  @override
+  Future<String?> deleteInspectionRecordWithEvidence(
+    String ownerId,
+    int recordId, {
+    bool Function()? isCurrent,
+  }) => _evidence.delete(ownerId, recordId, isCurrent);
+  late final _photos = _PhotoStore(_database);
+  late final _analyses = _AnalysisStore(_database);
+  late final _discoveries = _DiscoveryStore(_database);
+  late final _returnReviews = _ReturnReviewStore(_database);
+  @override
+  Future<ReturnCheckReview> prepareReturnReview(String ownerId, int tripId) =>
+      _returnReviews.prepare(ownerId, tripId);
+  @override
+  Future<List<PackingItem>> applyReturnReview(
+    ReturnCheckReview review,
+    Map<int, bool> choices, {
+    required bool Function() isCurrent,
+  }) => _returnReviews.apply(review, choices, isCurrent);
+  @override
+  Future<DiscoveryRequest> beginDiscovery(
+    String ownerId,
+    int tripId,
+    String requestId,
+  ) => _discoveries.begin(ownerId, tripId, requestId);
+  @override
+  Future<void> publishDiscovery(
+    DiscoveryRequest request,
+    AnalysisResponse response, {
+    required bool Function() isCurrent,
+  }) => _discoveries.publish(request, response, isCurrent);
+  @override
+  Future<void> finishDiscovery(
+    String ownerId,
+    String requestId,
+    DiscoveryState state, {
+    String? failureCode,
+  }) => _discoveries.finish(ownerId, requestId, state, failureCode);
+  @override
+  Future<void> interruptDiscoveries(String ownerId) =>
+      _discoveries.interrupt(ownerId);
+  @override
+  Future<DiscoveryReview?> getDiscoveryReview(String ownerId, int tripId) =>
+      _discoveries.get(ownerId, tripId);
+  @override
+  Future<DiscoveryReceipt> applyDiscovery(
+    DiscoveryReview review,
+    List<DiscoveryChoice> choices, {
+    required bool Function() isCurrent,
+  }) => _discoveries.apply(review, choices, isCurrent);
+
+  @override
+  Future<AnalysisOverview> getAnalysis(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+  ) => _analyses.get(ownerId, tripId, stage);
+  @override
+  Future<void> setAnalysisKind(
+    String ownerId,
+    int tripId,
+    int itemId,
+    AnalysisKind? kind,
+  ) => _analyses.setKind(ownerId, tripId, itemId, kind);
+  @override
+  Future<AnalysisRequest> beginAnalysis(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    String requestId,
+  ) => _analyses.begin(ownerId, tripId, stage, requestId);
+  @override
+  Future<void> publishAnalysis(
+    AnalysisRequest request,
+    AnalysisResponse response, {
+    required bool Function() isCurrent,
+  }) => _analyses.publish(request, response, isCurrent);
+  @override
+  Future<void> finishAnalysis(
+    String ownerId,
+    String requestId,
+    AnalysisRunState state, {
+    String? failureCode,
+  }) => _analyses.finish(ownerId, requestId, state, failureCode);
+  @override
+  Future<void> interruptAnalyses(String ownerId) =>
+      _analyses.interrupt(ownerId);
+  @override
+  Future<void> setAnalysisVerdict(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    AnalysisItemResult expected,
+    AnalysisVerdict? verdict,
+  ) => _analyses.setVerdict(ownerId, tripId, stage, expected, verdict);
+
+  @override
+  Future<StagePhoto?> getPhoto(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+  ) => _photos.get(ownerId, tripId, stage);
+  @override
+  Future<PendingPhotoRequest?> getPendingPhotoRequest() => _photos.pending();
+  @override
+  Future<void> beginPhotoRequest(PendingPhotoRequest request) =>
+      _photos.begin(request);
+  @override
+  Future<void> cancelPhotoRequest(String ownerId, String token) =>
+      _photos.cancel(ownerId, token);
+  @override
+  Future<StagePhoto> commitPhoto(
+    PendingPhotoRequest request,
+    StagePhoto photo,
+  ) => _photos.commit(request, photo);
+  @override
+  Future<Set<String>> protectedPhotoIds() => _photos.protectedIds();
+
   @override
   Future<InspectionRecordDetail> saveInspectionRecord(
     String ownerId,
@@ -130,7 +295,7 @@ class SqliteTripRepository implements TripRepository {
     final db = await selectedFactory.openDatabase(
       file,
       options: OpenDatabaseOptions(
-        version: 4,
+        version: 8,
         onUpgrade: upgradeTripDatabase,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, version) async {
@@ -147,6 +312,10 @@ class SqliteTripRepository implements TripRepository {
             'CREATE INDEX items_by_trip ON packing_items(trip_id, id)',
           );
           await _InspectionRecordStore.create(db);
+          await _PhotoStore.create(db);
+          await _AnalysisStore.create(db);
+          await _DiscoveryStore.create(db);
+          await _RecordEvidenceStore.create(db);
         },
       ),
     );
@@ -462,5 +631,17 @@ Future<void> upgradeTripDatabase(
   }
   if (oldVersion < 4 && newVersion >= 4) {
     await _InspectionRecordStore.create(db);
+  }
+  if (oldVersion < 5 && newVersion >= 5) {
+    await _PhotoStore.create(db);
+  }
+  if (oldVersion < 6 && newVersion >= 6) {
+    await _AnalysisStore.create(db);
+  }
+  if (oldVersion < 7 && newVersion >= 7) {
+    await _DiscoveryStore.create(db);
+  }
+  if (oldVersion < 8 && newVersion >= 8) {
+    await _RecordEvidenceStore.create(db);
   }
 }

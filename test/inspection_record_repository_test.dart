@@ -54,7 +54,7 @@ void main() {
     );
     expect(await original(), expected);
     final db = await databaseFactoryFfi.openDatabase(file);
-    expect(await db.getVersion(), 4);
+    expect(await db.getVersion(), 8);
     expect((await repo.listInspectionRecords('alice')).records, isEmpty);
     await repo.close();
     repo = await SqliteTripRepository.open(
