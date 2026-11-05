@@ -29,6 +29,9 @@ final _png = base64Decode(
 
 class _Auth implements AuthGateway {
   @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
+  @override
   Stream<AuthUser?> authStateChanges() => Stream.value(
     const AuthUser(id: 'alice', email: 'native-discovery@example.test'),
   );
@@ -166,7 +169,7 @@ void main() {
     var repo = await SqliteTripRepository.open(databasePath: file);
     db = await openDatabase(file);
     try {
-      expect(await db.getVersion(), 8);
+      expect(await db.getVersion(), 10);
       final after = await _rows(db);
       for (final table in before.keys) {
         expect(after[table], before[table]);

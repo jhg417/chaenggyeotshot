@@ -8,6 +8,7 @@ import 'record_controller.dart';
 import 'record_evidence_coordinator.dart';
 import 'record_evidence_models.dart';
 import 'record_evidence_widgets.dart';
+import '../storage/storage_widgets.dart';
 
 class RecordListPage extends StatefulWidget {
   const RecordListPage({
@@ -76,10 +77,22 @@ class _RecordListPageState extends State<RecordListPage> {
               icon: const BackButtonIcon(),
             ),
             title: Text(widget.tripId == null ? '점검 기록' : '이 여행 기록'),
+            actions: [
+              RepositoryStorageAction(
+                repository: widget.session.repository,
+                isSessionCurrent: () => widget.session.active,
+                onResumed: _controller.load,
+              ),
+            ],
           ),
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              RepositoryStorageBanner(
+                repository: widget.session.repository,
+                isSessionCurrent: () => widget.session.active,
+                onResumed: _controller.load,
+              ),
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -148,7 +161,7 @@ class _RecordListPageState extends State<RecordListPage> {
                                 '${record.tripName} · ${stageLabel(record.stage)}',
                               ),
                               subtitle: Text(
-                                '${recordTime(record)}\n완료 ${record.completedCount}/${record.targetCount}항목 · 미완료 ${record.incompleteCount}${record.sourceTripExists ? '' : '\n삭제된 여행의 기록'}\n${record.evidenceError ? '기록 첨부 읽기 오류' : recordPhotoLabel(record.evidenceSummary?.photoStatus ?? RecordPhotoStatus.legacy)}',
+                                '${recordTime(record)}\n완료 ${record.completedCount}/${record.targetCount}항목 · 미완료 ${record.incompleteCount}${record.sourceTripExists ? '' : '\n삭제된 여행의 기록'}\n${record.evidenceError ? '기록 첨부 읽기 오류' : recordAttachmentLabel(record.evidenceSummary)}',
                               ),
                               trailing: PopupMenuButton<String>(
                                 key: Key('record-menu-${record.id}'),
@@ -236,9 +249,17 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
               icon: const BackButtonIcon(),
             ),
             actions: [
+              RepositoryStorageAction(
+                repository: widget.session.repository,
+                isSessionCurrent: () => widget.session.active,
+                onResumed: _controller.load,
+              ),
               PopupMenuButton<String>(
                 key: const Key('record-detail-menu'),
-                enabled: !busy && record != null,
+                enabled:
+                    !busy &&
+                    record != null &&
+                    storageCanWrite(widget.session.repository),
                 onSelected: (_) => _delete(),
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'delete', child: Text('기록 삭제')),
@@ -264,6 +285,11 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
               : ListView(
                   padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
                   children: [
+                    RepositoryStorageBanner(
+                      repository: widget.session.repository,
+                      isSessionCurrent: () => widget.session.active,
+                      onResumed: _controller.load,
+                    ),
                     if (_controller.error != null)
                       RecordError(
                         message: _controller.error!,

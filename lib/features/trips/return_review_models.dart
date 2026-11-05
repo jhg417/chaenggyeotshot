@@ -1,5 +1,7 @@
 import '../analysis/analysis_models.dart';
 import '../photos/photo_models.dart';
+import '../bundles/bundle_models.dart';
+import '../open_items/open_models.dart';
 import 'trip_models.dart';
 
 class ReturnCheckReview {
@@ -10,6 +12,8 @@ class ReturnCheckReview {
     required this.photo,
     required this.analysis,
     required this.fingerprint,
+    this.bundleAnalysis,
+    this.openAnalysis,
   }) : items = List.unmodifiable(items);
 
   final String ownerId;
@@ -18,6 +22,8 @@ class ReturnCheckReview {
   final StagePhoto? photo;
   final AnalysisOverview analysis;
   final String fingerprint;
+  final BundleAnalysisOverview? bundleAnalysis;
+  final OpenOverview? openAnalysis;
 }
 
 class ReturnReviewStaleException implements Exception {

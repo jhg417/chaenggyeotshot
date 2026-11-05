@@ -158,6 +158,7 @@ class ChecklistItemTile extends StatelessWidget {
     required this.onEdit,
     required this.onDelete,
     this.onAnalysisKind,
+    this.analysisKindLabel = '사진 분석 종류',
   });
 
   final PackingItem item;
@@ -166,6 +167,7 @@ class ChecklistItemTile extends StatelessWidget {
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
   final VoidCallback? onAnalysisKind;
+  final String analysisKindLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -301,9 +303,9 @@ class ChecklistItemTile extends StatelessWidget {
                 const PopupMenuItem(value: 'edit', child: Text('수정')),
                 const PopupMenuItem(value: 'delete', child: Text('삭제')),
                 if (onAnalysisKind != null)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'analysis',
-                    child: Text('사진 분석 종류'),
+                    child: Text(analysisKindLabel),
                   ),
               ],
             ),

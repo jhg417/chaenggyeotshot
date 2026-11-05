@@ -19,6 +19,9 @@ import 'support/analysis_fixture.dart';
 
 class _Auth implements AuthGateway {
   @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
+  @override
   Stream<AuthUser?> authStateChanges() =>
       Stream.value(const AuthUser(id: 'alice', email: 'test@example.com'));
   @override
@@ -63,6 +66,34 @@ Future<void> until(WidgetTester tester, bool Function() condition) async {
   fail(
     'Expected analysis UI state was not reached: ${tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).join(" / ")}',
   );
+}
+
+// Let both the widget scheduler and real SQLite isolate make progress.
+// A runAsync-only wait can strand a storage job owned by the widget scheduler.
+Future<T?> pumpOperation<T>(
+  WidgetTester tester,
+  Future<T> Function() action,
+) async {
+  T? value;
+  Object? failure;
+  StackTrace? stack;
+  var done = false;
+  unawaited(
+    action().then(
+      (result) {
+        value = result;
+        done = true;
+      },
+      onError: (Object error, StackTrace trace) {
+        failure = error;
+        stack = trace;
+        done = true;
+      },
+    ),
+  );
+  await until(tester, () => done);
+  if (failure != null) Error.throwWithStackTrace(failure!, stack!);
+  return value;
 }
 
 void main() {
@@ -174,10 +205,12 @@ void main() {
         coordinator.transmissionAcknowledged = true;
         Database? db;
         if (savePending) {
-          db = await tester.runAsync(
+          db = await pumpOperation(
+            tester,
             () => databaseFactoryFfi.openDatabase('${dir.path}/test.db'),
           );
-          await tester.runAsync(
+          await pumpOperation(
+            tester,
             () => db!.execute(
               "CREATE TRIGGER fail_session_save BEFORE UPDATE OF original_verdict ON ai_analysis_items BEGIN SELECT RAISE(ABORT,'test'); END",
             ),
@@ -204,9 +237,25 @@ void main() {
             coordinator.canRetrySave(41, ChecklistStage.departure),
             isTrue,
           );
-          await tester.runAsync(
+          await pumpOperation(
+            tester,
             () => db!.execute('DROP TRIGGER fail_session_save'),
           );
+          // Explicitly recover the isolated storage fault before switching
+          // accounts; this case still verifies the old session cannot retry.
+          var recovered = false;
+          Object? recoveryError;
+          unawaited(() async {
+            try {
+              await repo.recheckStorage();
+              await repo.resumeStorage();
+              recovered = true;
+            } catch (error) {
+              recoveryError = error;
+            }
+          }());
+          await until(tester, () => recovered || recoveryError != null);
+          expect(recoveryError, isNull);
         }
         auth.changes.add(const AuthUser(id: 'bob', email: 'b@example.test'));
         auth.changes.add(const AuthUser(id: 'alice', email: 'a@example.test'));
@@ -215,7 +264,7 @@ void main() {
             coordinator.canRetrySave(41, ChecklistStage.departure),
             isFalse,
           );
-          expect(await tester.runAsync(coordinator.retrySave), isFalse);
+          expect(await coordinator.retrySave(), isFalse);
         } else {
           gateway.response.complete(
             AnalysisResponse({
@@ -232,12 +281,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(created.length, 3);
         expect(created.last.transmissionAcknowledged, isFalse);
-        expect(
-          (await tester.runAsync(
-            () => repo.getAnalysis('alice', 41, ChecklistStage.departure),
-          ))!.results,
-          isEmpty,
+        AnalysisOverview? currentView;
+        unawaited(
+          repo
+              .getAnalysis('alice', 41, ChecklistStage.departure)
+              .then((value) => currentView = value),
         );
+        await until(tester, () => currentView != null);
+        expect(currentView!.results, isEmpty);
         expect(gateway.calls, 1);
       },
     );
@@ -264,7 +315,8 @@ void main() {
       await tester.tap(find.text('분석 시작'));
       await tester.pump(const Duration(milliseconds: 400));
       await until(tester, () => coordinator.busy);
-      final checkedBefore = (await tester.runAsync(
+      final checkedBefore = (await pumpOperation(
+        tester,
         () => repo.listItems('alice', 41),
       ))!.first.departureChecked;
       await tester.scrollUntilVisible(
@@ -308,9 +360,10 @@ void main() {
         () => find.byKey(const Key('analysis-verdict-save')).evaluate().isEmpty,
       );
       expect(
-        (await tester.runAsync(() => repo.listItems('alice', 41)))!
-            .first
-            .departureChecked,
+        (await pumpOperation(
+          tester,
+          () => repo.listItems('alice', 41),
+        ))!.first.departureChecked,
         isFalse,
       );
       expect(
@@ -338,9 +391,10 @@ void main() {
         AnalysisVerdict.seen,
       );
       expect(
-        (await tester.runAsync(() => repo.listItems('alice', 41)))!
-            .first
-            .departureChecked,
+        (await pumpOperation(
+          tester,
+          () => repo.listItems('alice', 41),
+        ))!.first.departureChecked,
         isFalse,
       );
     },
@@ -357,10 +411,11 @@ void main() {
         ),
       }),
     );
-    await tester.runAsync(
+    await pumpOperation(
+      tester,
       () => coordinator.start(41, ChecklistStage.departure),
     );
-    await tester.runAsync(() async {
+    await pumpOperation(tester, () async {
       final db = await databaseFactoryFfi.openDatabase('${dir.path}/test.db');
       await db.update('ai_analyses', {'catalog_version': 'previous-catalog'});
       await coordinator.load(41, ChecklistStage.departure);
@@ -389,7 +444,8 @@ void main() {
           ),
         }),
       );
-      await tester.runAsync(
+      await pumpOperation(
+        tester,
         () => coordinator.start(41, ChecklistStage.departure),
       );
       await show(tester);
@@ -474,15 +530,17 @@ void main() {
         () => find.byKey(const Key('analysis-kind-save-81')).evaluate().isEmpty,
       );
       expect(
-        (await tester.runAsync(
+        (await pumpOperation(
+          tester,
           () => repo.getAnalysis('alice', 41, ChecklistStage.departure),
         ))!.mappingFor(81).kind,
         AnalysisKind.powerBank,
       );
       expect(
-        (await tester.runAsync(() => repo.listItems('alice', 41)))!
-            .first
-            .departureChecked,
+        (await pumpOperation(
+          tester,
+          () => repo.listItems('alice', 41),
+        ))!.first.departureChecked,
         isTrue,
       );
       expect(tester.takeException(), isNull);

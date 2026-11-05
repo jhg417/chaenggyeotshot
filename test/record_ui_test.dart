@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:chaenggyeotshot/app.dart';
 import 'package:chaenggyeotshot/features/auth/auth_gateway.dart';
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 
@@ -189,7 +190,12 @@ void main() {
       repo.failSave = true;
       await t.tap(find.widgetWithText(FilledButton, '이 상태로 저장'));
       await t.pumpAndSettle();
-      expect(find.text('기록을 저장하지 못했어요. 다시 시도해주세요.'), findsOneWidget);
+      expect(
+        find.text(
+          const StorageFailure(StorageFailureCause.resultUnknown).message,
+        ),
+        findsOneWidget,
+      );
       repo.failSave = false;
       repo.pendingSave = Completer<void>();
       await t.tap(find.widgetWithText(FilledButton, '이 상태로 저장'));

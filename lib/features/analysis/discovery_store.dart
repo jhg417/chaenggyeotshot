@@ -224,7 +224,7 @@ class _DiscoveryStore {
     DatabaseExecutor txn,
     String uid,
     int tripId,
-  ) async {
+  ) => _decodeStoredAsync(() async {
     await SqliteTripRepository._checkTrip(txn, uid, tripId);
     final photos = await txn.query(
       'stage_photos',
@@ -271,7 +271,7 @@ class _DiscoveryStore {
       ),
       existingItems: await _items(txn, uid, tripId),
     );
-  }
+  }, allowBusiness: true);
 
   Future<DiscoveryReceipt> _receipt(DatabaseExecutor txn, int id) async {
     final rows = await txn.query(

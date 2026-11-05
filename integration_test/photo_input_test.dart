@@ -20,6 +20,9 @@ import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
 class _Auth implements AuthGateway {
   @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
+  @override
   Stream<AuthUser?> authStateChanges() => Stream.value(
     const AuthUser(id: 'photo-fixture', email: 'photo@example.test'),
   );

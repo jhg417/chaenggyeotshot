@@ -4,13 +4,56 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../storage/storage_failure.dart';
 import '../trips/trip_controller.dart';
 import '../trips/trip_models.dart';
+import '../trips/trip_repository.dart';
 import 'photo_coordinator.dart';
 import 'photo_models.dart';
 
 String _stageName(ChecklistStage stage) =>
     stage == ChecklistStage.departure ? '출발' : '복귀';
+
+class PhotoReadFailure extends StatelessWidget {
+  const PhotoReadFailure({
+    super.key,
+    required this.number,
+    required this.error,
+    required this.onRetry,
+  });
+  final int number;
+  final Object error;
+  final VoidCallback? onRetry;
+  @override
+  Widget build(BuildContext context) {
+    final failure = error is PhotoFailure
+        ? (error as PhotoFailure).storageFailure
+        : error is StorageFailure
+        ? error as StorageFailure
+        : error is FileSystemException
+        ? StorageFailure.classify(error, photo: true)
+        : const StorageFailure(StorageFailureCause.unreadablePhoto);
+    return Semantics(
+      liveRegion: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '사진 $number · ${failure?.cause == StorageFailureCause.missingPhoto ? '파일 누락' : '읽기 실패'}',
+          ),
+          Text(
+            failure?.cause == StorageFailureCause.noSpace ||
+                    failure?.cause == StorageFailureCause.access
+                ? failure!.message
+                : '보관한 사진을 읽지 못했어요. 사진 정보와 판정은 유지돼요.',
+          ),
+          TextButton(onPressed: onRetry, child: Text('사진 $number 다시 읽기')),
+        ],
+      ),
+    );
+  }
+}
 
 class PhotoSection extends StatefulWidget {
   const PhotoSection({
@@ -33,6 +76,7 @@ class PhotoSection extends StatefulWidget {
 class _PhotoSectionState extends State<PhotoSection> {
   StagePhoto? _photo;
   String? _loadError;
+  Object? _loadFailure;
   int _generation = 0;
   int _revision = -1;
   @override
@@ -45,7 +89,12 @@ class _PhotoSectionState extends State<PhotoSection> {
   @override
   void didUpdateWidget(PhotoSection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.stage != widget.stage) _load();
+    if (oldWidget.stage != widget.stage ||
+        oldWidget.trip.id != widget.trip.id ||
+        oldWidget.session.ownerId != widget.session.ownerId) {
+      _photo = null;
+      _load();
+    }
   }
 
   void _changed() {
@@ -60,8 +109,8 @@ class _PhotoSectionState extends State<PhotoSection> {
     final generation = ++_generation;
     final stage = widget.stage;
     _revision = widget.photos.revision;
-    _photo = null;
     _loadError = null;
+    _loadFailure = null;
     try {
       final photo = await widget.photos.repository.getPhoto(
         widget.session.ownerId,
@@ -71,13 +120,15 @@ class _PhotoSectionState extends State<PhotoSection> {
       if (!mounted || generation != _generation) return;
       _photo = photo;
       if (photo != null) await widget.photos.files.validateStored(photo);
-    } catch (_) {
+    } catch (failure) {
       if (mounted && generation == _generation) {
-        _loadError = '사진을 불러오지 못했어요. 다시 선택해주세요.';
+        _loadError = failure is PhotoFailure
+            ? failure.storageFailure?.message ?? failure.message
+            : StorageFailure.classify(failure).message;
+        _loadFailure = failure;
       }
     }
     if (mounted && generation == _generation) {
-      if (_loadError != null) _loadError = '사진을 불러오지 못했어요. 다시 선택해주세요.';
       setState(() {});
     }
   }
@@ -227,16 +278,29 @@ class _PhotoSectionState extends State<PhotoSection> {
                   ),
                 ),
               ),
+            ],
+            if (photo != null) ...[
               const SizedBox(height: 8),
               Text(
                 '${photo.source == PhotoSource.camera ? '카메라 촬영' : '기기에서 선택'} · 앱에 추가한 시각 ${_addedAt(photo)}',
-                style: Theme.of(context).textTheme.bodySmall,
+                style: theme.textTheme.bodySmall,
               ),
             ],
-            if (_loadError != null)
+            if (_loadError != null && _loadFailure is! PhotoFailure)
               Text(
-                _loadError!,
+                '$_loadError${photo == null ? ' 사진 정보를 확인하지 못했어요.' : ' 마지막 확인한 사진 정보예요.'}',
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            if (_loadError != null)
+              PhotoReadFailure(
+                number: 1,
+                error: _loadFailure!,
+                onRetry: widget.session.active
+                    ? () async {
+                        PaintingBinding.instance.imageCache.clear();
+                        await _load();
+                      }
+                    : null,
               ),
             Text(
               '사진은 직접 체크와 별도로 보관해요.',
@@ -273,7 +337,11 @@ class _PhotoSectionState extends State<PhotoSection> {
               key: const Key('photo-add'),
               onPressed: active ? _choose : null,
               icon: const Icon(Icons.add_photo_alternate_outlined),
-              label: Text(photo == null ? '사진 추가' : '사진 교체'),
+              label: Text(
+                photo == null
+                    ? (_loadError == null ? '사진 추가' : '사진 정보 확인 후 추가/편집')
+                    : '사진 교체',
+              ),
             ),
           ],
         ),
@@ -326,6 +394,15 @@ class _PhotoPreviewPageState extends State<PhotoPreviewPage> {
       _error = null;
     });
     try {
+      final repository = widget.session.repository;
+      if (repository is SqliteTripRepository &&
+          repository.storageHealth.isPaused) {
+        await repository.recheckStorage();
+        widget.session.ensureActive();
+        if (!mounted) return;
+        await repository.resumeStorage();
+        widget.session.ensureActive();
+      }
       await widget.photos.confirm(widget.session);
       if (mounted) Navigator.of(context).pop();
     } catch (failure) {
@@ -333,8 +410,8 @@ class _PhotoPreviewPageState extends State<PhotoPreviewPage> {
         setState(() {
           _saving = false;
           _error = failure is PhotoFailure
-              ? failure.message
-              : '사진을 저장하지 못했어요. 다시 시도해주세요.';
+              ? failure.storageFailure?.message ?? failure.message
+              : StorageFailure.classify(failure, write: true).message;
         });
       }
     }
@@ -443,12 +520,20 @@ class StoredPhotoPage extends StatelessWidget {
   );
 }
 
-class _ZoomPhoto extends StatelessWidget {
+class _ZoomPhoto extends StatefulWidget {
   const _ZoomPhoto({required this.file, required this.info});
   final File file;
   final PhotoImageInfo info;
   @override
+  State<_ZoomPhoto> createState() => _ZoomPhotoState();
+}
+
+class _ZoomPhotoState extends State<_ZoomPhoto> {
+  int _readVersion = 0;
+  @override
   Widget build(BuildContext context) {
+    final file = widget.file;
+    final info = widget.info;
     final scale = math.min(1.0, 2048 / math.max(info.width, info.height));
     return SizedBox(
       height: (MediaQuery.sizeOf(context).height * .48).clamp(160.0, 500.0),
@@ -457,12 +542,25 @@ class _ZoomPhoto extends StatelessWidget {
         maxScale: 5,
         child: Center(
           child: Image.file(
+            key: ValueKey(_readVersion),
             file,
             cacheWidth: math.max(1, (info.width * scale).floor()),
             cacheHeight: math.max(1, (info.height * scale).floor()),
             fit: BoxFit.contain,
-            errorBuilder: (_, _, _) =>
-                const Text('사진을 불러오지 못했어요. 취소 후 다시 선택해주세요.'),
+            errorBuilder: (_, error, _) => SingleChildScrollView(
+              child: PhotoReadFailure(
+                number: 1,
+                error: error,
+                onRetry: () async {
+                  await ResizeImage.resizeIfNeeded(
+                    math.max(1, (info.width * scale).floor()),
+                    math.max(1, (info.height * scale).floor()),
+                    FileImage(file),
+                  ).evict();
+                  if (mounted) setState(() => ++_readVersion);
+                },
+              ),
+            ),
           ),
         ),
       ),

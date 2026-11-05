@@ -446,18 +446,27 @@ Future<void> _open(WidgetTester t, _Fixture f, {bool manual = false}) async {
   await t.pumpAndSettle();
 }
 
-Future<void> _drain(WidgetTester t) => t.runAsync(() async {
-  await Future<void>.delayed(Duration.zero);
-});
+Future<void> _drain(WidgetTester t, {bool Function()? actionPending}) async {
+  for (var frame = 0; frame < 300; frame++) {
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await t.pump(const Duration(milliseconds: 10));
+    final pending =
+        (actionPending?.call() ?? false) ||
+        find.byType(CircularProgressIndicator).evaluate().isNotEmpty ||
+        find.text('저장 요약을 확인하는 중…').evaluate().isNotEmpty ||
+        find.text('기록 저장 중…').evaluate().isNotEmpty;
+    if (!pending) return;
+  }
+  fail('Record UI did not finish its observable read/save operation.');
+}
+
 Future<void> _saveAndDrain(
   WidgetTester tester,
   TripController session,
   Finder button,
 ) async {
-  await tester.runAsync(() async {
-    await tester.tap(button);
-    while (session.mutating) {
-      await Future<void>.delayed(Duration.zero);
-    }
-  });
+  await tester.tap(button);
+  await _drain(tester, actionPending: () => session.mutating);
 }

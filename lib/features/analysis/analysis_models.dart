@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../photos/photo_models.dart';
+import '../storage/storage_failure.dart';
 import '../trips/trip_models.dart';
 
 const analysisCatalogVersion = 'trial-v1';
@@ -52,29 +53,32 @@ enum AnalysisRunState {
 }
 
 class AnalysisFailure implements Exception {
-  const AnalysisFailure(this.code);
+  const AnalysisFailure(this.code, {this.storageFailure});
   final String code;
-  String get message => switch (code) {
-    'NO_PHOTO' => '확정한 사진을 먼저 추가해주세요.',
-    'NO_KINDS' => '사진 분석 종류를 먼저 설정해주세요.',
-    'BUSY' => '진행 중인 분석을 먼저 마쳐주세요.',
-    'INVALID_INPUT' => '사진과 분석 종류를 확인해주세요.',
-    'IMAGE_TOO_LARGE' => '전송할 사진을 줄이지 못했어요. 다른 사진을 선택해주세요.',
-    'AUTH_REQUIRED' || 'SESSION_CHANGED' => '로그인 상태가 바뀌었어요. 다시 확인해주세요.',
-    'APP_CHECK_FAILED' ||
-    'AI_NOT_CONFIGURED' => 'AI 연결 준비가 필요해요. 설정 안내를 확인해주세요.',
-    'RATE_LIMITED' => 'AI 사용 한도에 도달했어요. 잠시 후 다시 시도해주세요.',
-    'MODEL_UNAVAILABLE' || 'USAGE_UNAVAILABLE' => 'AI 모델과 이용 조건을 확인해주세요.',
-    'BLOCKED' => 'AI가 이 사진을 분석하지 못했어요. 다른 사진이나 수동 점검을 이용해주세요.',
-    'INVALID_AI_RESPONSE' => '분석 결과가 완전하지 않아 적용하지 않았어요.',
-    'ANALYSIS_TIMEOUT' => '분석 결과를 기다리는 시간이 지났어요. 수동 점검을 계속할 수 있어요.',
-    'NETWORK_ERROR' => '분석 결과를 받지 못했어요. 연결 상태를 확인해주세요.',
-    'RESULT_SAVE_FAILED' => '결과를 저장하지 못했어요. 다시 저장할 수 있어요.',
-    'SAVE_FAILED' => '저장하지 못했어요. 입력을 유지했으니 다시 시도해주세요.',
-    'CANCELLED' => '분석을 취소했어요. 이미 보낸 요청의 처리는 계속될 수 있어요.',
-    'INTERRUPTED' => '이전 분석이 중단됐어요. 자동으로 다시 요청하지 않아요.',
-    _ => '사진이나 분석 대상이 바뀌었어요. 현재 상태에서 다시 확인해주세요.',
-  };
+  final StorageFailure? storageFailure;
+  String get message =>
+      storageFailure?.message ??
+      switch (code) {
+        'NO_PHOTO' => '확정한 사진을 먼저 추가해주세요.',
+        'NO_KINDS' => '사진 분석 종류를 먼저 설정해주세요.',
+        'BUSY' => '진행 중인 분석을 먼저 마쳐주세요.',
+        'INVALID_INPUT' => '사진과 분석 종류를 확인해주세요.',
+        'IMAGE_TOO_LARGE' => '전송할 사진을 줄이지 못했어요. 다른 사진을 선택해주세요.',
+        'AUTH_REQUIRED' || 'SESSION_CHANGED' => '로그인 상태가 바뀌었어요. 다시 확인해주세요.',
+        'APP_CHECK_FAILED' ||
+        'AI_NOT_CONFIGURED' => 'AI 연결 준비가 필요해요. 설정 안내를 확인해주세요.',
+        'RATE_LIMITED' => 'AI 사용 한도에 도달했어요. 잠시 후 다시 시도해주세요.',
+        'MODEL_UNAVAILABLE' || 'USAGE_UNAVAILABLE' => 'AI 모델과 이용 조건을 확인해주세요.',
+        'BLOCKED' => 'AI가 이 사진을 분석하지 못했어요. 다른 사진이나 수동 점검을 이용해주세요.',
+        'INVALID_AI_RESPONSE' => '분석 결과가 완전하지 않아 적용하지 않았어요.',
+        'ANALYSIS_TIMEOUT' => '분석 결과를 기다리는 시간이 지났어요. 수동 점검을 계속할 수 있어요.',
+        'NETWORK_ERROR' => '분석 결과를 받지 못했어요. 연결 상태를 확인해주세요.',
+        'RESULT_SAVE_FAILED' => '결과를 저장하지 못했어요. 다시 저장할 수 있어요.',
+        'SAVE_FAILED' => '저장하지 못했어요. 입력을 유지했으니 다시 시도해주세요.',
+        'CANCELLED' => '분석을 취소했어요. 이미 보낸 요청의 처리는 계속될 수 있어요.',
+        'INTERRUPTED' => '이전 분석이 중단됐어요. 자동으로 다시 요청하지 않아요.',
+        _ => '사진이나 분석 대상이 바뀌었어요. 현재 상태에서 다시 확인해주세요.',
+      };
 }
 
 class AnalysisFinding {

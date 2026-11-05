@@ -38,8 +38,15 @@ class _InspectionRecordStore {
     );
   }
 
-  static const _select =
-      '''SELECT r.*, e.evidence_format, e.photo_status, e.photo_token, EXISTS(SELECT 1 FROM trips t WHERE t.id=r.source_trip_id AND t.owner_id=r.owner_id) AS source_trip_exists FROM inspection_records r LEFT JOIN inspection_record_evidence e ON e.record_id=r.id''';
+  static const _select = '''SELECT r.*, e.record_id AS legacy_evidence_id,e.evidence_format,e.photo_status,e.photo_token,
+      b.record_id AS bundle_evidence_id,b.attachment_format AS bundle_attachment_format,
+      b.photo_count AS bundle_photo_count,b.saved_photo_count AS bundle_saved_photo_count,
+      o.record_id AS open_evidence_id,o.attachment_format AS open_attachment_format,
+      o.photo_count AS open_photo_count,o.saved_photo_count AS open_saved_photo_count,
+      EXISTS(SELECT 1 FROM trips t WHERE t.id=r.source_trip_id AND t.owner_id=r.owner_id) AS source_trip_exists
+      FROM inspection_records r LEFT JOIN inspection_record_evidence e ON e.record_id=r.id
+      LEFT JOIN inspection_record_bundle_evidence b ON b.record_id=r.id
+      LEFT JOIN inspection_record_open_evidence o ON o.record_id=r.id''';
 
   Future<InspectionRecordDetail> save(
     String ownerId,
@@ -258,7 +265,16 @@ class _InspectionRecordStore {
     RecordEvidenceSummary? evidenceSummary;
     var evidenceError = false;
     try {
-      evidenceSummary = _RecordEvidenceStore._summary(row);
+      if (row['open_evidence_id'] != null) {
+        evidenceSummary = _OpenRecordStore.summary(row);
+      } else if (row['bundle_evidence_id'] != null) {
+        evidenceSummary = _BundleRecordStore.summary(row);
+      } else {
+        if (row['legacy_evidence_id'] == null) {
+          throw const FormatException('Missing attachment family');
+        }
+        evidenceSummary = _RecordEvidenceStore._summary(row);
+      }
     } on Object {
       evidenceError = true;
     }

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:chaenggyeotshot/app.dart';
 import 'package:chaenggyeotshot/features/auth/auth_gateway.dart';
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
@@ -66,7 +67,8 @@ void main() {
       );
       await t.pageBack();
       await t.pumpAndSettle();
-      expect(find.textContaining('출발 1/1 완료 · 복귀 1/1 완료'), findsOneWidget);
+      expect(find.text('출발 1/1 완료'), findsOneWidget);
+      expect(find.text('복귀 1/1 완료'), findsOneWidget);
     },
   );
   testWidgets(
@@ -137,7 +139,12 @@ void main() {
       );
       repo.pending!.complete();
       await t.pumpAndSettle();
-      expect(find.text('체크를 저장하지 못했어요. 다시 눌러주세요.'), findsOneWidget);
+      expect(
+        find.text(
+          '${const StorageFailure(StorageFailureCause.resultUnknown).message} 마지막 저장 확인한 체크를 표시해요.',
+        ),
+        findsOneWidget,
+      );
     },
   );
   testWidgets(

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../trips/trip_models.dart';
+import '../storage/storage_health.dart';
 import 'analysis_gateway.dart';
 import 'analysis_image.dart';
 import 'analysis_models.dart';
@@ -17,8 +18,13 @@ class AnalysisCoordinator extends ChangeNotifier {
     required this.repository,
     required this.gateway,
     required this.images,
+    StorageHealth? storageHealth,
     this.timeout = const Duration(seconds: 40),
-  }) {
+  }) : storageHealth =
+           storageHealth ??
+           (images is StoredAnalysisImageSource
+               ? images.files.storageHealth
+               : null) {
     _ready = _initialize();
     // Keep a failed initializer observable to load/start without an unhandled future.
     unawaited(_ready.catchError((Object _) {}));
@@ -28,6 +34,7 @@ class AnalysisCoordinator extends ChangeNotifier {
   final AnalysisGateway gateway;
   final AnalysisImageSource images;
   final Duration timeout;
+  final StorageHealth? storageHealth;
   late final Future<void> _ready;
   final _overviews = <(int, ChecklistStage), AnalysisOverview>{};
   final _errors = <(int, ChecklistStage), String>{};
@@ -49,7 +56,8 @@ class AnalysisCoordinator extends ChangeNotifier {
   AnalysisResponse? _discoveryResponse;
   bool _discoveryRunning = false;
   bool transmissionAcknowledged = false;
-  bool get busy => _busy;
+  bool Function()? externalBusy;
+  bool get busy => _busy || (externalBusy?.call() ?? false);
   bool get writing => _writing;
   bool get configured => gateway.configured;
   bool get hasUnsavedResult => _response != null || _discoveryResponse != null;
@@ -108,9 +116,11 @@ class AnalysisCoordinator extends ChangeNotifier {
           () => const AnalysisFailure('INTERRUPTED').message,
         );
       }
-    } catch (_) {
+    } catch (error) {
       if (!_disposed && _loads[key] == load) {
-        _errors[key] = '사진 분석 상태를 불러오지 못했어요. 수동 점검은 계속할 수 있어요.';
+        _errors[key] =
+            analysisStorageFailure(error)?.message ??
+            '사진 분석 상태를 불러오지 못했어요. 수동 점검은 계속할 수 있어요.';
       }
     }
     if (stage == ChecklistStage.departure) await _loadDiscovery(tripId);
@@ -166,7 +176,7 @@ class AnalysisCoordinator extends ChangeNotifier {
   }
 
   Future<bool> start(int tripId, ChecklistStage stage) async {
-    if (_disposed || _busy || _writing || hasUnsavedResult) return false;
+    if (_disposed || busy || _writing || hasUnsavedResult) return false;
     final clock = Stopwatch()..start();
     _trace('request_begin', clock);
     final key = (tripId, stage);
@@ -192,6 +202,7 @@ class AnalysisCoordinator extends ChangeNotifier {
         24,
         (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
       ).join();
+      storageHealth?.ensureAvailable();
       request = await repository.beginAnalysis(ownerId, tripId, stage, token);
       if (!_current(generation)) {
         await _finish(request, AnalysisRunState.cancelled);
@@ -202,6 +213,7 @@ class AnalysisCoordinator extends ChangeNotifier {
       final image = await images.prepare(request.photo);
       _trace('image_prepare_end', clock);
       if (!_current(generation)) return false;
+      storageHealth?.ensureAvailable();
       final response = await gateway
           .analyze(
             AnalysisInput(ownerId: ownerId, kinds: request.kinds, image: image),
@@ -209,6 +221,7 @@ class AnalysisCoordinator extends ChangeNotifier {
           .timeout(timeout);
       if (!_current(generation)) return false;
       _response = response;
+      storageHealth?.ensureAvailable();
       await repository.publishAnalysis(
         request,
         response,
@@ -225,8 +238,12 @@ class AnalysisCoordinator extends ChangeNotifier {
         error is TimeoutException ? 'app_wait_timeout' : 'request_failed',
         clock,
       );
-      if (_response != null && error is! AnalysisFailure) {
-        _errors[key] = const AnalysisFailure('RESULT_SAVE_FAILED').message;
+      if (_response != null &&
+          (error is! AnalysisFailure ||
+              analysisStorageFailure(error) != null)) {
+        _errors[key] =
+            analysisStorageFailure(error)?.message ??
+            const AnalysisFailure('RESULT_SAVE_FAILED').message;
       } else {
         _response = null;
         final failure = error is AnalysisFailure
@@ -236,7 +253,8 @@ class AnalysisCoordinator extends ChangeNotifier {
                     ? 'ANALYSIS_TIMEOUT'
                     : 'NETWORK_ERROR',
               );
-        _errors[key] = failure.message;
+        _errors[key] =
+            analysisStorageFailure(error)?.message ?? failure.message;
         if (request != null) {
           await _finish(
             request,
@@ -272,6 +290,7 @@ class AnalysisCoordinator extends ChangeNotifier {
     _busy = true;
     _notify();
     try {
+      storageHealth?.ensureAvailable();
       await repository.publishAnalysis(
         request,
         response,
@@ -285,10 +304,12 @@ class AnalysisCoordinator extends ChangeNotifier {
       return true;
     } catch (error) {
       if (_current(generation)) {
-        _errors[key] = error is AnalysisFailure
-            ? error.message
-            : const AnalysisFailure('RESULT_SAVE_FAILED').message;
-        if (error is AnalysisFailure) {
+        _errors[key] =
+            analysisStorageFailure(error)?.message ??
+            (error is AnalysisFailure
+                ? error.message
+                : const AnalysisFailure('RESULT_SAVE_FAILED').message);
+        if (error is AnalysisFailure && analysisStorageFailure(error) == null) {
           _response = null;
           _request = null;
           await _finish(request, AnalysisRunState.discarded);
@@ -340,7 +361,7 @@ class AnalysisCoordinator extends ChangeNotifier {
   Future<bool> startDiscovery(int tripId) async {
     final store = _discoveryRepository;
     if (_disposed ||
-        _busy ||
+        busy ||
         _writing ||
         hasUnsavedResult ||
         store == null ||
@@ -372,6 +393,7 @@ class AnalysisCoordinator extends ChangeNotifier {
         24,
         (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
       ).join();
+      storageHealth?.ensureAvailable();
       request = await store.beginDiscovery(ownerId, tripId, token);
       if (!_current(generation)) return false;
       _discoveryRequest = request;
@@ -379,6 +401,7 @@ class AnalysisCoordinator extends ChangeNotifier {
       final image = await images.prepare(request.photo);
       _trace('image_prepare_end', clock);
       if (!_current(generation)) return false;
+      storageHealth?.ensureAvailable();
       final response = await gateway
           .analyze(
             AnalysisInput(ownerId: ownerId, kinds: request.kinds, image: image),
@@ -387,6 +410,7 @@ class AnalysisCoordinator extends ChangeNotifier {
       if (!_current(generation)) return false;
       response.requireKinds(request.kinds);
       _discoveryResponse = response;
+      storageHealth?.ensureAvailable();
       await store.publishDiscovery(
         request,
         response,
@@ -403,9 +427,12 @@ class AnalysisCoordinator extends ChangeNotifier {
         error is TimeoutException ? 'app_wait_timeout' : 'discovery_failed',
         clock,
       );
-      if (_discoveryResponse != null && error is! AnalysisFailure) {
-        _discoveryErrors[tripId] = const AnalysisFailure('RESULT_SAVE_FAILED')
-            .message;
+      if (_discoveryResponse != null &&
+          (error is! AnalysisFailure ||
+              analysisStorageFailure(error) != null)) {
+        _discoveryErrors[tripId] =
+            analysisStorageFailure(error)?.message ??
+            const AnalysisFailure('RESULT_SAVE_FAILED').message;
       } else {
         _discoveryResponse = null;
         final failure = error is AnalysisFailure
@@ -415,7 +442,8 @@ class AnalysisCoordinator extends ChangeNotifier {
                     ? 'ANALYSIS_TIMEOUT'
                     : 'NETWORK_ERROR',
               );
-        _discoveryErrors[tripId] = failure.message;
+        _discoveryErrors[tripId] =
+            analysisStorageFailure(error)?.message ?? failure.message;
         if (request != null) {
           await _finishDiscovery(
             request,
@@ -459,6 +487,7 @@ class AnalysisCoordinator extends ChangeNotifier {
     _discoveryRunning = true;
     _notify();
     try {
+      storageHealth?.ensureAvailable();
       await store.publishDiscovery(
         request,
         response,
@@ -472,10 +501,12 @@ class AnalysisCoordinator extends ChangeNotifier {
       return _current(generation);
     } catch (error) {
       if (_current(generation)) {
-        _discoveryErrors[request.tripId] = error is AnalysisFailure
-            ? error.message
-            : const AnalysisFailure('RESULT_SAVE_FAILED').message;
-        if (error is AnalysisFailure) {
+        _discoveryErrors[request.tripId] =
+            analysisStorageFailure(error)?.message ??
+            (error is AnalysisFailure
+                ? error.message
+                : const AnalysisFailure('RESULT_SAVE_FAILED').message);
+        if (error is AnalysisFailure && analysisStorageFailure(error) == null) {
           _discoveryResponse = null;
           _discoveryRequest = null;
           await _finishDiscovery(

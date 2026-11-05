@@ -14,6 +14,9 @@ import '../test/support/legacy_database.dart';
 
 class _FixtureAuth implements AuthGateway {
   @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
+  @override
   Stream<AuthUser?> authStateChanges() =>
       Stream.value(const AuthUser(id: 'alice', email: 'history@example.test'));
   @override
@@ -45,7 +48,7 @@ void main() {
       var repo = await SqliteTripRepository.open(databasePath: file);
       try {
         final opened = await databaseFactory.openDatabase(file);
-        expect(await opened.getVersion(), 8);
+        expect(await opened.getVersion(), 10);
         expect([
           await opened.query('trips', orderBy: 'id'),
           await opened.query('packing_items', orderBy: 'id'),

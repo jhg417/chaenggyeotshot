@@ -135,7 +135,21 @@ class _RecordEvidenceStore {
     int trip,
     ChecklistStage stage,
   ) async {
+    final base = await _baseSnapshot(txn, owner, trip, stage);
+    return _OpenRecordStore(db).snapshot(txn, base);
+  }
+
+  Future<RecordEvidenceDraft> _baseSnapshot(
+    DatabaseExecutor txn,
+    String owner,
+    int trip,
+    ChecklistStage stage,
+  ) async {
     await SqliteTripRepository._checkTrip(txn, owner, trip);
+    final set = await _BundleStore(db)._get(txn, owner, trip, stage);
+    if (!set.isLegacy) {
+      return _BundleRecordStore(db).snapshot(txn, owner, trip, stage);
+    }
     final tripRows = await txn.query(
       'trips',
       where: 'id=? AND owner_id=?',
@@ -363,6 +377,7 @@ class _RecordEvidenceStore {
     if (current.fingerprint != draft.fingerprint) {
       throw const RecordEvidenceChanged();
     }
+    if (current.evidence.format != 1) throw const RecordEvidenceChanged();
     final status =
         requestedStatus ??
         (current.photo == null
@@ -379,6 +394,9 @@ class _RecordEvidenceStore {
             ? token == null || !_token.hasMatch(token)
             : token != null)) {
       throw const RegistrationException('기록 사진 상태를 다시 확인해주세요.');
+    }
+    if (token != null) {
+      await _BundleRecordStore.requireAvailableTokens(txn, [token]);
     }
     final id = await _InspectionRecordStore._insertSnapshot(
       txn,
@@ -409,11 +427,81 @@ class _RecordEvidenceStore {
   });
 
   Future<Set<String>> tokens() async {
-    final rows = await db.rawQuery(
-      '''SELECT r.id,e.record_id,e.evidence_format,e.photo_status,e.photo_token FROM inspection_records r LEFT JOIN inspection_record_evidence e ON e.record_id=r.id''',
-    );
+    final rows = await db.rawQuery('''SELECT r.id,e.record_id AS legacy_evidence_id,e.evidence_format,e.photo_status,e.photo_token,
+      b.record_id AS bundle_evidence_id,b.attachment_format AS bundle_attachment_format,
+      b.photo_count AS bundle_photo_count,b.saved_photo_count AS bundle_saved_photo_count,
+      o.record_id AS open_evidence_id,o.attachment_format AS open_attachment_format,
+      o.photo_count AS open_photo_count,o.saved_photo_count AS open_saved_photo_count
+      FROM inspection_records r LEFT JOIN inspection_record_evidence e ON e.record_id=r.id
+      LEFT JOIN inspection_record_bundle_evidence b ON b.record_id=r.id
+      LEFT JOIN inspection_record_open_evidence o ON o.record_id=r.id''');
     final result = <String>{};
     for (final row in rows) {
+      if (row['open_evidence_id'] != null) {
+        final summary = _OpenRecordStore.summary(row);
+        final photos = await db.query(
+          'inspection_record_open_photos',
+          columns: ['position', 'photo_status', 'photo_token'],
+          where: 'record_id=?',
+          whereArgs: [row['id']],
+          orderBy: 'position',
+        );
+        if (photos.length != summary.photoCount) {
+          throw const FormatException('Missing open record photo reference');
+        }
+        var saved = 0;
+        for (final (position, p) in photos.indexed) {
+          final status = _photoStatus(p['photo_status']);
+          final token = p['photo_token'] as String?;
+          if (p['position'] != position ||
+              (status == RecordPhotoStatus.saved) != (token != null) ||
+              (token != null && !_token.hasMatch(token))) {
+            throw const FormatException('Invalid open record photo reference');
+          }
+          if (token != null) {
+            result.add(token);
+            saved++;
+          }
+        }
+        if (saved != summary.savedPhotoCount) {
+          throw const FormatException('Invalid open record photo count');
+        }
+        continue;
+      }
+      if (row['bundle_evidence_id'] != null) {
+        final summary = _BundleRecordStore.summary(row);
+        final photos = await db.query(
+          'inspection_record_bundle_photos',
+          columns: ['position', 'photo_status', 'photo_token'],
+          where: 'record_id=?',
+          whereArgs: [row['id']],
+          orderBy: 'position',
+        );
+        if (photos.length != summary.photoCount) {
+          throw const FormatException('Missing record photo reference');
+        }
+        var saved = 0;
+        for (final (position, photo) in photos.indexed) {
+          final status = _photoStatus(photo['photo_status']),
+              token = photo['photo_token'] as String?;
+          if (photo['position'] != position ||
+              (status == RecordPhotoStatus.saved) != (token != null) ||
+              (token != null && !_token.hasMatch(token))) {
+            throw const FormatException('Invalid record photo reference');
+          }
+          if (token != null) {
+            result.add(token);
+            saved++;
+          }
+        }
+        if (saved != summary.savedPhotoCount) {
+          throw const FormatException('Invalid record photo reference count');
+        }
+        continue;
+      }
+      if (row['legacy_evidence_id'] == null) {
+        throw const FormatException('Missing record attachment family');
+      }
       _summary(row);
       final token = row['photo_token'] as String?;
       if (token != null) {
@@ -426,31 +514,58 @@ class _RecordEvidenceStore {
     return result;
   }
 
-  Future<String?> delete(String owner, int id, [bool Function()? isCurrent]) =>
-      db.transaction((txn) async {
-        if (isCurrent != null && !isCurrent()) {
-          throw const RecordEvidenceSessionChanged();
-        }
-        SqliteTripRepository._validateOwner(owner);
-        final rows = await txn.rawQuery(
-          '''SELECT e.photo_token FROM inspection_records r LEFT JOIN inspection_record_evidence e ON e.record_id=r.id WHERE r.id=? AND r.owner_id=?''',
-          [id, owner],
-        );
-        if (rows.length != 1) throw const TripAccessException();
-        final raw = rows.single['photo_token'];
-        final token = raw is String && _token.hasMatch(raw) ? raw : null;
-        SqliteTripRepository._requireChanged(
-          await txn.delete(
-            'inspection_records',
-            where: 'id=? AND owner_id=?',
-            whereArgs: [id, owner],
-          ),
-        );
-        if (isCurrent != null && !isCurrent()) {
-          throw const RecordEvidenceSessionChanged();
-        }
-        return token;
-      });
+  Future<String?> delete(
+    String owner,
+    int id, [
+    bool Function()? isCurrent,
+  ]) => db.transaction((txn) async {
+    if (isCurrent != null && !isCurrent()) {
+      throw const RecordEvidenceSessionChanged();
+    }
+    SqliteTripRepository._validateOwner(owner);
+    final rows = await txn.rawQuery(
+      '''SELECT e.photo_token FROM inspection_records r LEFT JOIN inspection_record_evidence e ON e.record_id=r.id WHERE r.id=? AND r.owner_id=?''',
+      [id, owner],
+    );
+    if (rows.length != 1) throw const TripAccessException();
+    // Capture all relational references before the parent/cascades commit.
+    // Cleanup later uses the all-UID family union; JSON never controls files.
+    final bundlePhotos = await txn.query(
+      'inspection_record_bundle_photos',
+      columns: ['photo_token'],
+      where: 'record_id=?',
+      whereArgs: [id],
+    );
+    final raw = rows.single['photo_token'];
+    final bundleTokens = bundlePhotos
+        .map((r) => r['photo_token'])
+        .whereType<String>()
+        .where(_token.hasMatch);
+    final openPhotos = await txn.query(
+      'inspection_record_open_photos',
+      columns: ['photo_token'],
+      where: 'record_id=?',
+      whereArgs: [id],
+    );
+    final openTokens = openPhotos
+        .map((r) => r['photo_token'])
+        .whereType<String>()
+        .where(_token.hasMatch);
+    final token = raw is String && _token.hasMatch(raw)
+        ? raw
+        : bundleTokens.firstOrNull ?? openTokens.firstOrNull;
+    SqliteTripRepository._requireChanged(
+      await txn.delete(
+        'inspection_records',
+        where: 'id=? AND owner_id=?',
+        whereArgs: [id, owner],
+      ),
+    );
+    if (isCurrent != null && !isCurrent()) {
+      throw const RecordEvidenceSessionChanged();
+    }
+    return token;
+  });
 
   static RecordEvidenceSummary _summary(Map<String, Object?> row) {
     final format = row['evidence_format'];
@@ -473,13 +588,41 @@ class _RecordEvidenceStore {
     List<PackingItem> items,
     String owner,
   ) async {
+    final open = await txn.query(
+      'inspection_record_open_evidence',
+      columns: ['record_id'],
+      where: 'record_id=?',
+      whereArgs: [summary.id],
+    );
+    if (open.isNotEmpty) {
+      final other = await txn.rawQuery(
+        'SELECT record_id FROM inspection_record_evidence WHERE record_id=? UNION ALL SELECT record_id FROM inspection_record_bundle_evidence WHERE record_id=?',
+        [summary.id, summary.id],
+      );
+      if (other.isNotEmpty) {
+        throw const FormatException('Conflicting attachment families');
+      }
+      return _OpenRecordStore.read(txn, summary, items, owner);
+    }
     final rows = await txn.query(
       'inspection_record_evidence',
       where: 'record_id=?',
       whereArgs: [summary.id],
     );
     if (rows.length != 1) {
-      throw const FormatException('Missing record evidence');
+      if (rows.isNotEmpty) {
+        throw const FormatException('Invalid record evidence');
+      }
+      return _BundleRecordStore.read(txn, summary, items, owner);
+    }
+    final bundle = await txn.query(
+      'inspection_record_bundle_evidence',
+      columns: ['record_id'],
+      where: 'record_id=?',
+      whereArgs: [summary.id],
+    );
+    if (bundle.isNotEmpty) {
+      throw const FormatException('Conflicting attachment families');
     }
     final row = rows.single;
     final small = _summary(row);

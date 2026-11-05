@@ -337,13 +337,17 @@ void main() {
         "CREATE TRIGGER fail_photo BEFORE INSERT ON stage_photos BEGIN SELECT RAISE(ABORT, 'test'); END",
       );
       await expectLater(photos.confirm(session), throwsA(isA<PhotoFailure>()));
+      expect(repo.storageHealth.isPaused, isTrue);
+      // Repair only the isolated fault fixture, then use explicit recovery.
+      await db.execute('DROP TRIGGER fail_photo');
+      await repo.recheckStorage();
+      await repo.resumeStorage();
       expect(
         (await repo.getPhoto('u', trip.id, ChecklistStage.departure))?.id,
         old.id,
       );
       expect(await files.objectFile(old.id).exists(), isTrue);
       expect(photos.candidate, isNotNull);
-      await db.execute('DROP TRIGGER fail_photo');
       final saved = await photos.confirm(session);
       expect(saved.id, isNot(old.id));
       expect(await files.objectFile(saved.id).exists(), isTrue);

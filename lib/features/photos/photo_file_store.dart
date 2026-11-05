@@ -7,6 +7,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 
 import 'photo_models.dart';
+import '../storage/storage_failure.dart';
+import '../storage/storage_health.dart';
 
 const _maximumBytes = 20 * 1024 * 1024;
 const _maximumPixels = 50 * 1000 * 1000;
@@ -14,6 +16,7 @@ const _previewSide = 2048;
 final _tokenPattern = RegExp(r'^[0-9a-f]{48}$');
 final _stagingPattern = RegExp(r'^([0-9a-f]{48})\.(part|ready)$');
 final _objectPattern = RegExp(r'^([0-9a-f]{48})\.img$');
+typedef VoidPhotoLease = void Function();
 
 String newPhotoToken() {
   final random = Random.secure();
@@ -24,16 +27,91 @@ String newPhotoToken() {
 }
 
 class PhotoFileStore {
-  PhotoFileStore(Directory root)
+  PhotoFileStore(Directory root, {this.storageHealth})
     : _root = Directory(p.normalize(root.absolute.path)),
       _records = false;
   PhotoFileStore._recordCopies(PhotoFileStore source)
     : _root = source._root,
+      storageHealth = source.storageHealth,
       _records = true;
 
   final Directory _root;
   final bool _records;
+  final StorageHealth? storageHealth;
+
+  /// The marker lock is released before file IO or a repository is awaited.
+  Future<T> _write<T>(Future<T> Function() action) async {
+    try {
+      Future<T> work() async {
+        try {
+          return await action();
+        } on PhotoFailure catch (failure) {
+          if (failure.storageFailure != null) throw failure.storageFailure!;
+          rethrow;
+        }
+      }
+
+      final health = storageHealth;
+      return health == null
+          ? await work()
+          : await health.run(
+              work,
+              write: true,
+              isBenign: (e) => e is PhotoFailure,
+            );
+    } on StorageFailure catch (failure) {
+      throw PhotoFailure(failure.message, storageFailure: failure);
+    }
+  }
+
   static final _sourceGates = <String, _PhotoFileGate>{};
+  static final _leases = <String, Map<String, int>>{};
+
+  /// Protects uncommitted objects as well as current sources across all stores.
+  VoidPhotoLease pinIds(Iterable<String> ids) {
+    final tokens = ids.toSet();
+    final counts = _leases.putIfAbsent(storageKey, () => {});
+    for (final id in tokens) {
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      for (final id in tokens) {
+        final n = counts[id]!;
+        if (n == 1) {
+          counts.remove(id);
+        } else {
+          counts[id] = n - 1;
+        }
+      }
+    };
+  }
+
+  Future<bool> sameBytes(File a, File b) async {
+    RandomAccessFile? left, right;
+    try {
+      if (await a.length() != await b.length()) return false;
+      left = await a.open();
+      right = await b.open();
+      while (true) {
+        final x = await left.read(65536), y = await right.read(65536);
+        if (x.length != y.length) return false;
+        for (var i = 0; i < x.length; i++) {
+          if (x[i] != y[i]) return false;
+        }
+        if (x.isEmpty) return true;
+      }
+    } on FileSystemException catch (error) {
+      final failure = StorageFailure.classify(error, photo: true);
+      throw PhotoFailure(failure.message, storageFailure: failure);
+    } finally {
+      await left?.close();
+      await right?.close();
+    }
+  }
+
   String get storageKey => _records
       ? p.join(_root.path, 'photos', 'records')
       : p.join(_root.path, 'photos');
@@ -53,12 +131,22 @@ class PhotoFileStore {
     return File(p.join(directory.path, '$token.$suffix'));
   }
 
-  Future<PhotoImageInfo> importPhoto(XFile input, String token) async {
+  Future<PhotoImageInfo> importPhoto(
+    XFile input,
+    String token,
+  ) => _write(() async {
     final part = _partFile(token);
     final ready = stagingFile(token);
     var ownsPart = false;
     try {
-      _checkLength(await input.length());
+      int inputLength;
+      try {
+        inputLength = await input.length();
+      } catch (error) {
+        final failure = StorageFailure.classify(error, photo: true);
+        throw PhotoFailure(failure.message, storageFailure: failure);
+      }
+      _checkLength(inputLength);
       await _directory(_staging, create: true);
       if (await _type(part.path) != FileSystemEntityType.notFound ||
           await _type(ready.path) != FileSystemEntityType.notFound ||
@@ -70,7 +158,11 @@ class PhotoFileStore {
       ownsPart = true;
       var copied = 0;
       try {
-        await for (final chunk in input.openRead()) {
+        await for (final chunk in input.openRead().handleError((Object error) {
+          final failure = StorageFailure.classify(error, photo: true);
+          throw PhotoFailure(failure.message, storageFailure: failure);
+        })) {
+          storageHealth?.ensureAvailable();
           copied += chunk.length;
           _checkLength(copied, allowEmpty: true);
           await output.writeFrom(chunk);
@@ -81,20 +173,28 @@ class PhotoFileStore {
         await output.close();
       }
       final info = await _inspect(part);
+      storageHealth?.ensureAvailable();
       await part.rename(ready.path);
       ownsPart = false;
       return info;
-    } on PhotoFailure {
+    } on PhotoFailure catch (error) {
+      if (error.storageFailure != null) {
+        await storageHealth?.reportFailure(error.storageFailure!);
+      }
       rethrow;
-    } catch (_) {
-      throw const PhotoFailure('사진을 가져오지 못했어요. 사진을 다시 선택해주세요.');
+    } catch (error) {
+      final failure = StorageFailure.classify(error, write: true);
+      await storageHealth?.reportFailure(failure);
+      throw PhotoFailure(failure.message, storageFailure: failure);
     } finally {
       // Never remove a previously published object, even after a late cancel.
-      if (ownsPart) await _bestEffortDelete(part);
+      if (ownsPart && (storageHealth?.canCleanup ?? true)) {
+        await _bestEffortDelete(part);
+      }
     }
-  }
+  });
 
-  Future<void> publish(String token) async {
+  Future<void> publish(String token) => _write(() async {
     final ready = stagingFile(token);
     final object = objectFile(token);
     try {
@@ -113,36 +213,49 @@ class PhotoFileStore {
         throw const PhotoFailure('사진 파일을 준비하지 못했어요. 다시 선택해주세요.');
       }
       await _inspect(ready);
+      storageHealth?.ensureAvailable();
       await ready.rename(object.path);
     } on PhotoFailure {
       rethrow;
-    } catch (_) {
-      throw const PhotoFailure('사진을 저장하지 못했어요. 다시 시도해주세요.');
+    } catch (error) {
+      final failure = StorageFailure.classify(error, write: true);
+      throw PhotoFailure(failure.message, storageFailure: failure);
     }
-  }
+  });
 
   Future<void> discard(String token) async {
-    final ready = stagingFile(token);
-    final part = _partFile(token);
-    if (!await _directory(_staging, create: false)) return;
-    await _deleteRegular(ready);
-    await _deleteRegular(part);
+    if (!(storageHealth?.canCleanup ?? true)) return;
+    await _write(() async {
+      final ready = stagingFile(token);
+      final part = _partFile(token);
+      if (!await _directory(_staging, create: false)) return;
+      await _deleteRegular(ready);
+      await _deleteRegular(part);
+    });
   }
 
   Future<void> cleanup(Set<String> protectedIds) => _sourceGate.run(() async {
-    for (final entry in [
-      (_staging, _stagingPattern),
-      (_objects, _objectPattern),
-    ]) {
-      final (directory, pattern) = entry;
-      if (!await _directory(directory, create: false)) continue;
-      await for (final entity in directory.list(followLinks: false)) {
-        final match = pattern.firstMatch(p.basename(entity.path));
-        if (match == null || protectedIds.contains(match.group(1))) continue;
-        // Direct, recognized files only. No recursion, links or arbitrary IDs.
-        await _deleteRegular(File(entity.path));
+    if (!(storageHealth?.canCleanup ?? true)) return;
+    await _write(() async {
+      for (final entry in [
+        (_staging, _stagingPattern),
+        (_objects, _objectPattern),
+      ]) {
+        final (directory, pattern) = entry;
+        if (!await _directory(directory, create: false)) continue;
+        await for (final entity in directory.list(followLinks: false)) {
+          if (!(storageHealth?.canCleanup ?? true)) return;
+          final match = pattern.firstMatch(p.basename(entity.path));
+          if (match == null ||
+              protectedIds.contains(match.group(1)) ||
+              (_leases[storageKey]?[match.group(1)] ?? 0) > 0) {
+            continue;
+          }
+          // Direct, recognized files only. No recursion, links or arbitrary IDs.
+          await _deleteRegular(File(entity.path));
+        }
       }
-    }
+    });
   });
 
   _PhotoFileGate get _sourceGate =>
@@ -163,19 +276,26 @@ class PhotoFileStore {
     try {
       if (!await _directory(_objects, create: false) ||
           await _type(file.path) != FileSystemEntityType.file) {
-        throw const PhotoFailure('보관한 사진 파일이 없어요. 사진을 다시 선택해주세요.');
+        throw const PhotoFailure(
+          '보관한 사진 파일이 없어요. 사진을 다시 선택해주세요.',
+          storageFailure: StorageFailure(StorageFailureCause.missingPhoto),
+        );
       }
       final info = await _inspect(file);
       if (info.byteLength != photo.info.byteLength ||
           info.mimeType != photo.info.mimeType ||
           info.width != photo.info.width ||
           info.height != photo.info.height) {
-        throw const PhotoFailure('보관한 사진이 손상되었어요. 사진을 다시 선택해주세요.');
+        throw const PhotoFailure(
+          '보관한 사진 정보를 확인해주세요. 사진을 다시 선택해주세요.',
+          storageFailure: StorageFailure(StorageFailureCause.invalidPhoto),
+        );
       }
     } on PhotoFailure {
       rethrow;
-    } catch (_) {
-      throw const PhotoFailure('보관한 사진을 읽지 못했어요. 사진을 다시 선택해주세요.');
+    } catch (error) {
+      final failure = StorageFailure.classify(error, photo: true);
+      throw PhotoFailure(failure.message, storageFailure: failure);
     }
   }
 
@@ -218,10 +338,21 @@ class PhotoFileStore {
         width: width,
         height: height,
       );
-    } on PhotoFailure {
-      rethrow;
+    } on PhotoFailure catch (error) {
+      throw PhotoFailure(
+        error.message,
+        storageFailure:
+            error.storageFailure ??
+            const StorageFailure(StorageFailureCause.invalidPhoto),
+      );
+    } on FileSystemException catch (error) {
+      final failure = StorageFailure.classify(error, photo: true);
+      throw PhotoFailure(failure.message, storageFailure: failure);
     } catch (_) {
-      throw const PhotoFailure('사진이 손상되었거나 읽을 수 없어요. 다른 사진을 선택해주세요.');
+      throw const PhotoFailure(
+        '사진 형식을 읽을 수 없어요. 다른 사진을 선택해주세요.',
+        storageFailure: StorageFailure(StorageFailureCause.invalidPhoto),
+      );
     } finally {
       image?.dispose();
       codec?.dispose();
@@ -255,6 +386,7 @@ class PhotoFileStore {
 
   Future<void> _deleteRegular(File file) async {
     if (await _type(file.path) == FileSystemEntityType.file) {
+      if (!(storageHealth?.canCleanup ?? true)) return;
       await file.delete();
     }
   }

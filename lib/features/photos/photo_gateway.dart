@@ -8,11 +8,70 @@ abstract class PhotoGateway {
   Future<XFile?> recover();
 }
 
-class ImagePickerPhotoGateway implements PhotoGateway {
+/// Optional capability; legacy gateways and test doubles remain valid.
+abstract interface class MultiPhotoGateway {
+  Future<List<XFile>> pickMany(int limit);
+  Future<List<XFile>> recoverMany();
+}
+
+extension PhotoGatewayLists on PhotoGateway {
+  Future<List<XFile>> selectMany(int limit) async {
+    final gateway = this;
+    if (gateway is MultiPhotoGateway) {
+      return (gateway as MultiPhotoGateway).pickMany(limit);
+    }
+    final file = await pick(PhotoSource.gallery);
+    return file == null ? [] : [file];
+  }
+
+  Future<List<XFile>> recoverList() async {
+    final gateway = this;
+    if (gateway is MultiPhotoGateway) {
+      return (gateway as MultiPhotoGateway).recoverMany();
+    }
+    final file = await recover();
+    return file == null ? [] : [file];
+  }
+}
+
+class ImagePickerPhotoGateway implements PhotoGateway, MultiPhotoGateway {
   ImagePickerPhotoGateway({ImagePicker? picker})
     : _picker = picker ?? ImagePicker();
 
   final ImagePicker _picker;
+
+  @override
+  Future<List<XFile>> pickMany(int limit) async {
+    try {
+      // image_picker requires a limit >=2; the app still enforces remaining1.
+      return await _picker.pickMultiImage(
+        limit: limit < 2 ? 2 : limit,
+        requestFullMetadata: false,
+      );
+    } on PlatformException catch (e) {
+      throw _platformFailure(e);
+    } catch (_) {
+      throw const PhotoFailure('사진 선택을 시작하지 못했어요. 다시 시도해주세요.');
+    }
+  }
+
+  @override
+  Future<List<XFile>> recoverMany() async {
+    try {
+      final result = await _picker.retrieveLostData();
+      if (result.isEmpty) return [];
+      if (result.exception != null) throw _platformFailure(result.exception!);
+      if (result.type == RetrieveType.video ||
+          result.type == RetrieveType.media) {
+        throw const PhotoFailure('정지 사진을 다시 선택해주세요.');
+      }
+      return result.files ?? (result.file == null ? [] : [result.file!]);
+    } on PhotoFailure {
+      rethrow;
+    } catch (_) {
+      throw const PhotoFailure('이전 사진을 복구하지 못했어요. 다시 선택해주세요.');
+    }
+  }
 
   @override
   Future<XFile?> pick(PhotoSource source) async {

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'package:chaenggyeotshot/features/analysis/analysis_models.dart';
 import 'package:chaenggyeotshot/features/analysis/analysis_repository.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
@@ -104,7 +106,7 @@ void main() {
     final sequence = await beforeDb.query('sqlite_sequence', orderBy: 'name');
     await beforeDb.close();
     await open();
-    expect(await db.getVersion(), 8);
+    expect(await db.getVersion(), 10);
     expect(await originalValues(db), before);
     for (final row in schema) {
       expect(
@@ -136,7 +138,16 @@ void main() {
       final before = await originalValues(db);
       await db.execute('CREATE TABLE ai_analysis_items (occupied INTEGER)');
       await db.close();
-      await expectLater(open, throwsA(isA<DatabaseException>()));
+      await expectLater(
+        open,
+        throwsA(
+          isA<StorageFailure>().having(
+            (e) => e.cause,
+            'safe cause',
+            StorageFailureCause.incompatibleData,
+          ),
+        ),
+      );
       db = await databaseFactoryFfi.openDatabase(file);
       expect(await db.getVersion(), 5);
       expect(await originalValues(db), before);
@@ -334,8 +345,24 @@ void main() {
     );
     await expectLater(
       () => publish(request),
-      throwsA(isA<DatabaseException>()),
+      throwsA(
+        isA<StorageFailure>().having(
+          (e) => e.cause,
+          'safe cause',
+          StorageFailureCause.resultUnknown,
+        ),
+      ),
     );
+    expect(repo!.storageHealth.isPaused, isTrue);
+    expect(
+      (await db.query('ai_analysis_items'))
+          .every((row) => row['original_verdict'] == null),
+      isTrue,
+    );
+    await db.execute('DROP TRIGGER fail_ai');
+    await repo!.recheckStorage();
+    expect(repo!.storageHealth.isPaused, isTrue);
+    await repo!.resumeStorage();
     expect(
       (await store().getAnalysis(
         'alice',
@@ -344,7 +371,6 @@ void main() {
       )).results,
       isEmpty,
     );
-    await db.execute('DROP TRIGGER fail_ai');
     await publish(request);
     await publish(request);
     expect(

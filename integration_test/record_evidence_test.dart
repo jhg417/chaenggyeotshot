@@ -31,6 +31,9 @@ final _png = base64Decode(
 
 class _Auth implements AuthGateway {
   @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
+  @override
   Stream<AuthUser?> authStateChanges() =>
       Stream.value(const AuthUser(id: 'alice', email: 'evidence@example.test'));
   @override
@@ -112,7 +115,7 @@ void main() {
       );
       try {
         db = await openDatabase(file);
-        expect(await db.getVersion(), 8);
+        expect(await db.getVersion(), 10);
         final after = await _all(db);
         for (final table in before) {
           final expected = table as List<Object?>;

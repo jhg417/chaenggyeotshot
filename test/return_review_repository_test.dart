@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'package:chaenggyeotshot/features/analysis/analysis_models.dart';
 import 'package:chaenggyeotshot/features/trips/return_review_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
@@ -130,7 +132,7 @@ void main() {
         Map.of(originalItems[i] as Map)..remove('return_checked'),
       );
     }
-    expect(await db.getVersion(), 8);
+    expect(await db.getVersion(), 10);
   });
 
   test('late lifecycle invalidation rolls back every changed check', () async {
@@ -156,8 +158,19 @@ void main() {
       apply(snapshot, {
         for (final item in snapshot.items) item.id: !item.returnChecked,
       }),
-      throwsA(isA<DatabaseException>()),
+      throwsA(
+        isA<StorageFailure>().having(
+          (e) => e.cause,
+          'safe cause',
+          StorageFailureCause.resultUnknown,
+        ),
+      ),
     );
+    expect(await originalValues(db), before);
+    expect(repo.storageHealth.isPaused, isTrue);
+    await db.execute('DROP TRIGGER reject_review');
+    await repo.recheckStorage();
+    await repo.resumeStorage();
     expect(await originalValues(db), before);
   });
 

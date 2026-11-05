@@ -16,8 +16,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'support/analysis_fixture.dart';
+import 'support/storage_test_operation.dart';
 
 class _Auth implements AuthGateway {
+  @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
   @override
   Stream<AuthUser?> authStateChanges() =>
       Stream.value(const AuthUser(id: 'alice', email: 'test@example.test'));
@@ -112,7 +116,7 @@ void main() {
           );
           await tester.pump();
         }
-        await tester.runAsync(repo.close);
+        await pumpStorageOperation(tester, repo.close);
         await tester.pump();
       }
     });
@@ -210,7 +214,10 @@ void main() {
       await tester.tap(find.byKey(const Key('return-review-select-all')));
       await tester.tap(find.byKey(const Key('return-review-cancel')));
       await tester.pumpAndSettle();
-      final items = (await tester.runAsync(() => repo.listItems('alice', 41)))!;
+      final items = (await pumpStorageOperation(
+        tester,
+        () => repo.listItems('alice', 41),
+      ))!;
       expect(items.firstWhere((i) => i.id == 81).returnChecked, isFalse);
       expect(items.firstWhere((i) => i.id == 84).returnChecked, isTrue);
       expect(gateway.calls, 0);
@@ -247,7 +254,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('사진 판정: 확인됨'), findsWidgets);
-    expect(find.text('칫솔 형태'), findsOneWidget);
+    expect(find.text('칫솔 형태').hitTestable(), findsNothing);
+    await tester.tap(find.byKey(const Key('return-review-details-81')));
+    await tester.pumpAndSettle();
+    expect(find.text('칫솔 형태').hitTestable(), findsOneWidget);
     expect(
       tester
           .widget<CheckboxListTile>(
@@ -256,13 +266,18 @@ void main() {
           .value,
       isFalse,
     );
+    await tester.tap(find.byKey(const Key('return-review-details-81')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('return-review-select-all')));
     await tester.tap(find.byKey(const Key('return-review-save')));
     await _until(
       tester,
       () => find.byKey(const Key('return-review-save')).evaluate().isEmpty,
     );
-    final items = (await tester.runAsync(() => repo.listItems('alice', 41)))!;
+    final items = (await pumpStorageOperation(
+      tester,
+      () => repo.listItems('alice', 41),
+    ))!;
     expect(
       items.where((i) => i.returnTarget).every((i) => i.returnChecked),
       isTrue,
@@ -275,10 +290,12 @@ void main() {
     tester,
   ) async {
     await show(tester);
-    final db = await tester.runAsync(
+    final db = await pumpStorageOperation(
+      tester,
       () => databaseFactoryFfi.openDatabase('${dir.path}/test.db'),
     );
-    await tester.runAsync(
+    await pumpStorageOperation(
+      tester,
       () => db!.execute(
         "CREATE TRIGGER fail_review BEFORE UPDATE OF return_checked ON packing_items WHEN NEW.id=84 BEGIN SELECT RAISE(ABORT,'test'); END",
       ),
@@ -307,19 +324,34 @@ void main() {
           .value,
       isFalse,
     );
+    expect(repo.storageHealth.isPaused, isTrue);
+    // Inspect this isolated fault fixture without bypassing the modal's
+    // production recovery action or accidentally resuming storage early.
     expect(
-      (await tester.runAsync(() => repo.listItems('alice', 41)))!
-          .firstWhere((i) => i.id == 81)
-          .returnChecked,
-      isFalse,
+      (await pumpStorageOperation(
+        tester,
+        () => db!.query(
+          'packing_items',
+          columns: ['return_checked'],
+          where: 'id=?',
+          whereArgs: [81],
+        ),
+      ))!.single['return_checked'],
+      0,
     );
-    await tester.runAsync(() => db!.execute('DROP TRIGGER fail_review'));
+    await pumpStorageOperation(
+      tester,
+      () => db!.execute('DROP TRIGGER fail_review'),
+    );
     await tester.tap(find.byKey(const Key('return-review-save')));
     await _until(
       tester,
       () => find.byKey(const Key('return-review-save')).evaluate().isEmpty,
     );
-    final saved = (await tester.runAsync(() => repo.listItems('alice', 41)))!;
+    final saved = (await pumpStorageOperation(
+      tester,
+      () => repo.listItems('alice', 41),
+    ))!;
     expect(saved.firstWhere((i) => i.id == 81).returnChecked, isTrue);
     expect(saved.firstWhere((i) => i.id == 84).returnChecked, isFalse);
   });
@@ -373,7 +405,10 @@ void main() {
   ) async {
     await show(tester);
     await open(tester);
-    await tester.runAsync(() => repo.setReturnTarget('alice', 41, 84, false));
+    await pumpStorageOperation(
+      tester,
+      () => repo.setReturnTarget('alice', 41, 84, false),
+    );
     await tester.tap(find.byKey(const Key('return-review-select-all')));
     await tester.tap(find.byKey(const Key('return-review-save')));
     await _until(
@@ -395,9 +430,10 @@ void main() {
       isTrue,
     );
     expect(
-      (await tester.runAsync(() => repo.listItems('alice', 41)))!
-          .firstWhere((i) => i.id == 81)
-          .returnChecked,
+      (await pumpStorageOperation(
+        tester,
+        () => repo.listItems('alice', 41),
+      ))!.firstWhere((i) => i.id == 81).returnChecked,
       isFalse,
     );
     await tester.tap(find.byKey(const Key('return-review-cancel')));

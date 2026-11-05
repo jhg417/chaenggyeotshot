@@ -55,7 +55,7 @@ class _AnalysisStore {
     String uid,
     int tripId,
     ChecklistStage stage,
-  ) async {
+  ) => _decodeStoredAsync(() async {
     await SqliteTripRepository._checkTrip(txn, uid, tripId);
     final rows = await txn.rawQuery(
       '''SELECT p.*, m.type_key, m.mapping_revision
@@ -84,7 +84,7 @@ class _AnalysisStore {
       photos.isEmpty ? null : _PhotoStore._photoFromRow(photos.single),
       mappings,
     );
-  }
+  }, allowBusiness: true);
 
   Future<AnalysisOverview> get(String uid, int tripId, ChecklistStage stage) =>
       db.transaction((txn) => _overview(txn, uid, tripId, stage));
@@ -94,7 +94,7 @@ class _AnalysisStore {
     String uid,
     int tripId,
     ChecklistStage stage,
-  ) async {
+  ) => _decodeStoredAsync(() async {
     final context = await _context(txn, uid, tripId, stage);
     final headers = await txn.query(
       'ai_analyses',
@@ -177,7 +177,7 @@ class _AnalysisStore {
           ? null
           : headers.first['failure_code'] as String?,
     );
-  }
+  }, allowBusiness: true);
 
   Future<void> setKind(
     String uid,

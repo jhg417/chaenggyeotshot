@@ -13,6 +13,9 @@ import '../test/support/legacy_database.dart';
 
 class _FixtureAuth implements AuthGateway {
   @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
+  @override
   Stream<AuthUser?> authStateChanges() =>
       Stream.value(const AuthUser(id: 'alice', email: 'return@example.test'));
   @override

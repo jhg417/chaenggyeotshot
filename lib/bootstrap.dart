@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as path;
 
 import 'app.dart';
 import 'features/auth/auth_gateway.dart';
@@ -16,6 +17,16 @@ import 'features/analysis/analysis_coordinator.dart';
 import 'features/analysis/analysis_gateway.dart';
 import 'features/analysis/analysis_image.dart';
 import 'features/analysis/firebase_analysis_gateway.dart';
+import 'features/storage/storage_failure.dart';
+import 'features/storage/storage_health.dart';
+import 'features/storage/storage_marker.dart';
+import 'features/storage/storage_widgets.dart';
+
+class _StorageStartupFailure implements Exception {
+  const _StorageStartupFailure(this.health, this.hasPersistentHealth);
+  final StorageHealth health;
+  final bool hasPersistentHealth;
+}
 
 class _Dependencies {
   const _Dependencies(
@@ -30,7 +41,10 @@ class _Dependencies {
   final AnalysisCoordinator Function(String ownerId) createAnalysis;
 }
 
-Future<_Dependencies> _initialize() async {
+Future<_Dependencies> _initialize({
+  StorageHealth? storageHealth,
+  bool recoveryCheck = false,
+}) async {
   const emulator = bool.fromEnvironment('USE_AUTH_EMULATOR');
   late final FirebaseApp app;
   if (emulator) {
@@ -64,27 +78,53 @@ Future<_Dependencies> _initialize() async {
     const port = int.fromEnvironment('AUTH_EMULATOR_PORT', defaultValue: 9099);
     await auth.useAuthEmulator(host, port);
   }
-  final repository = await SqliteTripRepository.open();
-  final photos = PhotoCoordinator(
-    repository: repository,
-    files: PhotoFileStore(await getApplicationDocumentsDirectory()),
-    gateway: ImagePickerPhotoGateway(),
-  );
-  const enableAI = bool.fromEnvironment('ENABLE_FIREBASE_AI');
-  final AnalysisGateway analysisGateway = enableAI && !emulator
-      ? FirebaseAnalysisGateway.forApp(app, auth)
-      : const UnavailableAnalysisGateway();
-  return _Dependencies(
-    FirebaseAuthGateway(auth),
-    repository,
-    photos,
-    (ownerId) => AnalysisCoordinator(
-      ownerId: ownerId,
+  StorageHealth? health = storageHealth;
+  var persistent = health != null;
+  try {
+    final documents = await getApplicationDocumentsDirectory();
+    if (health == null) {
+      final support = await getApplicationSupportDirectory();
+      // Resolve the platform-provided app root once (Android user-0 alias).
+      // The marker store still rejects links within its storage subtree.
+      final supportRoot = await support.resolveSymbolicLinks();
+      health = StorageHealth(
+        markerStore: FileStorageMarkerStore(
+          path.join(supportRoot, 'storage', 'recovery-state.json'),
+        ),
+      );
+      persistent = true;
+    }
+    final repository = await SqliteTripRepository.open(
+      storageHealth: health,
+      recoveryCheck: recoveryCheck,
+    );
+    final photos = PhotoCoordinator(
       repository: repository,
-      gateway: analysisGateway,
-      images: StoredAnalysisImageSource(photos.files),
-    ),
-  );
+      files: PhotoFileStore(documents, storageHealth: health),
+      gateway: ImagePickerPhotoGateway(),
+    );
+    const enableAI = bool.fromEnvironment('ENABLE_FIREBASE_AI');
+    final AnalysisGateway analysisGateway = enableAI && !emulator
+        ? FirebaseAnalysisGateway.forApp(app, auth)
+        : const UnavailableAnalysisGateway();
+    return _Dependencies(
+      FirebaseAuthGateway(auth),
+      repository,
+      photos,
+      (ownerId) => AnalysisCoordinator(
+        ownerId: ownerId,
+        repository: repository,
+        gateway: analysisGateway,
+        images: StoredAnalysisImageSource(photos.files),
+      ),
+    );
+  } catch (error) {
+    health ??= StorageHealth();
+    try {
+      await health.reportFailure(StorageFailure.classify(error));
+    } catch (_) {}
+    throw _StorageStartupFailure(health, persistent);
+  }
 }
 
 class BootstrapApp extends StatefulWidget {
@@ -100,6 +140,54 @@ class _BootstrapAppState extends State<BootstrapApp> {
     future: _ready,
     builder: (context, snapshot) {
       final dependencies = snapshot.data;
+      final startupFailure = snapshot.error;
+      if (startupFailure is _StorageStartupFailure ||
+          dependencies?.repository.storageHealth.isPaused == true) {
+        final health =
+            dependencies?.repository.storageHealth ??
+            (startupFailure as _StorageStartupFailure).health;
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          title: '챙겼샷',
+          theme: buildAppTheme(),
+          home: Scaffold(
+            body: SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: StorageRecoveryPanel(
+                      health: health,
+                      startup: true,
+                      onCheck: () async {
+                        if (dependencies != null) {
+                          await dependencies.repository.recheckStorage();
+                        } else if (mounted) {
+                          final failure =
+                              startupFailure as _StorageStartupFailure;
+                          setState(
+                            () => _ready = _initialize(
+                              storageHealth: failure.hasPersistentHealth
+                                  ? health
+                                  : null,
+                              recoveryCheck: true,
+                            ),
+                          );
+                        }
+                      },
+                      onResume: () async {
+                        if (dependencies == null) return;
+                        await dependencies.repository.resumeStorage();
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
       if (dependencies != null) {
         return ChaenggyeotshotApp(
           auth: dependencies.auth,

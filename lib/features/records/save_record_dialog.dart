@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../photos/photo_models.dart';
+import '../storage/storage_failure.dart';
 import '../trips/trip_detail_controller.dart';
 import '../trips/trip_repository.dart';
 import 'inspection_record.dart';
@@ -31,6 +32,18 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
   bool _invalidated = false;
   String? _error;
 
+  Future<void> _resumeForRetry() async {
+    final repository = widget.detail.session.repository;
+    if (repository is SqliteTripRepository &&
+        repository.storageHealth.isPaused) {
+      await repository.recheckStorage();
+      if (!widget.detail.session.active || !mounted) {
+        throw const RecordEvidenceSessionChanged();
+      }
+      await repository.resumeStorage();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -50,21 +63,22 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
     });
   }
 
-  Future<void> _prepare() async {
+  Future<void> _prepare({bool retry = false}) async {
     setState(() {
       _preparing = true;
       _error = null;
     });
     try {
+      if (retry) await _resumeForRetry();
       await _attempt.prepare();
       if (mounted && widget.detail.session.active) {
         setState(() => _preparing = false);
       }
-    } catch (_) {
+    } catch (failure) {
       if (mounted && widget.detail.session.active) {
         setState(() {
           _preparing = false;
-          _error = '저장 요약을 불러오지 못했어요. 다시 시도해주세요.';
+          _error = StorageFailure.classify(failure).message;
         });
       }
     }
@@ -86,6 +100,7 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
       _error = null;
     });
     try {
+      await _resumeForRetry();
       final record = await _attempt.save(omitPhoto: omitPhoto);
       if (mounted && widget.detail.session.active) {
         Navigator.of(context).pop(record);
@@ -100,11 +115,11 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
             _error = '점검 상태가 바뀌었어요. 최신 요약을 확인한 뒤 다시 저장해주세요.';
           });
         }
-      } catch (_) {
+      } catch (failure) {
         if (mounted && widget.detail.session.active) {
           setState(() {
             _busy = false;
-            _error = '최신 요약을 불러오지 못했어요. 다시 시도해주세요.';
+            _error = StorageFailure.classify(failure).message;
           });
         }
       }
@@ -113,11 +128,18 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
         setState(() {
           _busy = false;
           _photoFailed = failure is PhotoFailure;
-          _error = failure is RegistrationException
+          final cause = failure is PhotoFailure
+              ? failure.storageFailure
+              : failure is StorageFailure
+              ? failure
+              : null;
+          _error = failure is RecordBundleCopyFailure
+              ? '${cause?.message ?? '사진 보관에 실패했어요.'} 사진 ${failure.failedPositions.map((p) => p + 1).join(', ')} · 다른 사진과 입력은 유지했어요. 다시 시도하거나 문제 사진만 제외할 수 있어요. 제외해도 기록 저장 공간이 필요해요.'
+              : failure is RegistrationException
               ? failure.message
               : failure is PhotoFailure
-              ? '사진을 보관하지 못했어요. 다시 시도하거나 사진 제외를 선택해주세요. 유효한 사진 판정 텍스트는 유지돼요.'
-              : '기록을 저장하지 못했어요. 다시 시도해주세요.';
+              ? '${cause?.message ?? '사진을 보관하지 못했어요.'} 다시 시도하거나 사진 제외를 선택해주세요. 유효한 사진 판정 텍스트는 유지돼요. 제외해도 기록 저장 공간이 필요해요.'
+              : StorageFailure.classify(failure, write: true).message;
         });
       }
     }
@@ -155,9 +177,9 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
               const Text('저장 요약을 확인하는 중…')
             else if (evidence != null) ...[
               Text(
-                draft!.photo == null
+                draft!.photos.isEmpty
                     ? '사진 없음 · 직접 체크 기록을 저장해요'
-                    : '${stageLabel(_attempt.stage)} 사진 1장 포함 · ${(draft.photo!.info.byteLength / (1024 * 1024)).toStringAsFixed(1)} MiB',
+                    : '${stageLabel(_attempt.stage)} 사진 ${draft.photos.length}장 포함 · ${(draft.photos.fold<int>(0, (sum, p) => sum + p.info.byteLength) / (1024 * 1024)).toStringAsFixed(1)} MiB',
               ),
               Text(
                 '유효 사진 판정 ${evidence.resultCount}항목 · 미분석/지원 외 ${targets.length - evidence.resultCount}항목',
@@ -190,7 +212,7 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
               ),
               if (widget.evidence != null && draft == null)
                 TextButton(
-                  onPressed: disabled ? null : _prepare,
+                  onPressed: disabled ? null : () => _prepare(retry: true),
                   child: const Text('요약 다시 불러오기'),
                 ),
             ],
@@ -198,7 +220,11 @@ class _SaveRecordDialogState extends State<SaveRecordDialog> {
               TextButton(
                 key: const Key('record-omit-photo'),
                 onPressed: disabled ? null : () => _save(omitPhoto: true),
-                child: const Text('사진 제외하고 저장'),
+                child: Text(
+                  draft?.evidence.bundle == null
+                      ? '사진 제외하고 저장'
+                      : '문제 사진 제외하고 저장',
+                ),
               ),
           ],
         ),

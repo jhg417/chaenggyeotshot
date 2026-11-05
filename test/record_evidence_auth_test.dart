@@ -20,6 +20,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'support/delegating_repository.dart';
 
 class _Auth implements AuthGateway {
+  @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
   final changes = StreamController<AuthUser?>(sync: true);
   @override
   Stream<AuthUser?> authStateChanges() => changes.stream;

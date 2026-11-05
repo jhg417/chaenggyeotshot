@@ -49,6 +49,65 @@ class _ReturnReviewStore {
           ..remove('departure_checked')
           ..remove('return_checked'),
     ];
+    final bundle = await _BundleStore(db)
+        ._overview(txn, ownerId, tripId, ChecklistStage.returning);
+    final open = await _OpenStore(db)
+        ._overview(txn, ownerId, tripId, ChecklistStage.returning);
+    final openRows = <Object?>[
+      await txn.query(
+        'open_item_profiles',
+        where: 'owner_id=? AND trip_id=?',
+        whereArgs: [ownerId, tripId],
+        orderBy: 'item_id',
+      ),
+      await txn.query(
+        'open_analysis_runs',
+        where: 'owner_id=? AND trip_id=? AND stage=?',
+        whereArgs: [ownerId, tripId, ChecklistStage.returning.name],
+        orderBy: 'id',
+      ),
+      await txn.rawQuery(
+        'SELECT i.* FROM open_analysis_item_results i JOIN open_analysis_runs a ON a.id=i.analysis_id WHERE a.owner_id=? AND a.trip_id=? AND a.stage=? ORDER BY i.analysis_id,i.source_item_id',
+        [ownerId, tripId, ChecklistStage.returning.name],
+      ),
+    ];
+    final setRows = await txn.query(
+      'photo_sets',
+      where: 'owner_id=? AND trip_id=? AND stage=? AND is_current=1',
+      whereArgs: [ownerId, tripId, ChecklistStage.returning.name],
+    );
+    final bundleRows = <Object?>[setRows];
+    if (!bundle.set.isLegacy) {
+      bundleRows.add(
+        await txn.query(
+          'photo_set_members',
+          where: 'set_id=?',
+          whereArgs: [bundle.set.setId],
+          orderBy: 'position',
+        ),
+      );
+      bundleRows.add(
+        await txn.query(
+          'bundle_analyses',
+          where: 'owner_id=? AND trip_id=? AND stage=? AND set_id=?',
+          whereArgs: [
+            ownerId,
+            tripId,
+            ChecklistStage.returning.name,
+            bundle.set.setId,
+          ],
+          orderBy: 'id',
+        ),
+      );
+      for (final table in ['bundle_photo_findings', 'bundle_analysis_items']) {
+        bundleRows.add(
+          await txn.rawQuery(
+            'SELECT i.* FROM $table i JOIN bundle_analyses a ON a.id=i.analysis_id WHERE a.owner_id=? AND a.trip_id=? AND a.stage=? AND a.set_id=? ORDER BY i.analysis_id,${table == 'bundle_photo_findings' ? 'i.slot,i.type_key' : 'i.source_item_id'}',
+            [ownerId, tripId, ChecklistStage.returning.name, bundle.set.setId],
+          ),
+        );
+      }
+    }
     return ReturnCheckReview(
       ownerId: ownerId,
       tripId: tripId,
@@ -66,7 +125,11 @@ class _ReturnReviewStore {
         photoRows,
         headers,
         results,
+        bundleRows,
+        openRows,
       ]),
+      bundleAnalysis: bundle.set.isLegacy ? null : bundle,
+      openAnalysis: open,
     );
   }
 

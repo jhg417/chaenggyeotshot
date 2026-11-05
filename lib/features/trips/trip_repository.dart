@@ -1,4 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
+
+import '../storage/storage_failure.dart';
+import '../storage/storage_health.dart';
+import '../storage/storage_marker.dart';
 
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
@@ -14,13 +19,23 @@ import '../analysis/analysis_models.dart';
 import '../analysis/analysis_repository.dart';
 import '../analysis/discovery_models.dart';
 import '../analysis/discovery_repository.dart';
+import '../bundles/bundle_models.dart';
+import '../bundles/bundle_repository.dart';
+import '../open_items/open_models.dart';
+import '../open_items/open_repository.dart';
 
+part '../storage/storage_database.dart';
+part '../storage/storage_schema_contract.dart';
 part '../records/inspection_record_store.dart';
 part '../records/record_evidence_store.dart';
 part '../photos/photo_store.dart';
 part '../analysis/analysis_store.dart';
 part '../analysis/discovery_store.dart';
 part 'return_review_store.dart';
+part '../bundles/bundle_store.dart';
+part '../bundles/bundle_record_store.dart';
+part '../open_items/open_store.dart';
+part '../open_items/open_record_store.dart';
 
 class RegistrationException implements Exception {
   const RegistrationException(this.message);
@@ -105,9 +120,364 @@ class SqliteTripRepository
         AnalysisRepository,
         DepartureDiscoveryRepository,
         ReturnCheckReviewRepository,
-        RecordEvidenceRepository {
-  SqliteTripRepository._(this._database);
+        RecordEvidenceRepository,
+        BundleRecordEvidenceRepository,
+        BundleRepository,
+        OpenRepository {
+  SqliteTripRepository._(this._database, this.storageHealth);
+  final StorageHealth storageHealth;
+  static bool _isBenign(Object e) =>
+      e is DiscoveryConflict ||
+      e is ReturnReviewStaleException ||
+      e is RegistrationException ||
+      e is TripAccessException ||
+      e is PhotoFailure ||
+      e is RecordEvidenceChanged ||
+      e is RecordEvidenceSessionChanged ||
+      e is AnalysisFailure;
+  bool _closing = false;
+  final Set<Future<void>> _tasks = {};
+  Future<T> _run<T>(
+    Future<T> Function() work, {
+    bool write = false,
+    bool Function(Object)? isBenign,
+  }) {
+    if (_closing) {
+      return Future<T>.error(const TripAccessException());
+    }
+    Future<T> checked() async {
+      try {
+        final value = await work();
+        if (value is InspectionRecordDetail &&
+                (value.evidenceError || value.summary.evidenceError) ||
+            value is RecordPage &&
+                value.records.any((record) => record.evidenceError)) {
+          await storageHealth.reportFailure(
+            const StorageFailure(StorageFailureCause.incompatibleData),
+          );
+        }
+        return value;
+      } catch (e) {
+        if (!write &&
+            (e is PhotoFailure ||
+                e is AnalysisFailure &&
+                    (e.code == 'INVALID_AI_RESPONSE' ||
+                        e.code == 'INVALID_INPUT'))) {
+          throw const StorageFailure(StorageFailureCause.incompatibleData);
+        }
+        rethrow;
+      }
+    }
+
+    final result = storageHealth.run(checked, write: write, isBenign: isBenign);
+    late Future<void> completed;
+    completed = result
+        .then<void>((_) {}, onError: (Object _, StackTrace _) {})
+        .whenComplete(() {
+          _tasks.remove(completed);
+        });
+    _tasks.add(completed);
+    return result;
+  }
+
   final Database _database;
+  late final _open = _OpenStore(_database);
+  @override
+  Future<List<OpenProfile>> getOpenProfiles(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+  ) => _run(
+    () async => _open.profiles(ownerId, tripId, stage),
+    write: false,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<OpenProfile> saveOpenProfile(
+    String ownerId,
+    int tripId,
+    int itemId,
+    String comparisonName, {
+    String hint = '',
+    bool Function()? isCurrent,
+  }) => _run(
+    () async => _open.saveProfile(
+      ownerId,
+      tripId,
+      itemId,
+      comparisonName,
+      hint,
+      isCurrent ?? () => true,
+    ),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<OpenRequest> beginOpenAnalysis(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    String requestId,
+    BundlePurpose purpose, {
+    List<int>? itemIds,
+    List<OpenProfile>? expectedProfiles,
+    String? expectedPhotoContextKey,
+  }) {
+    final frozenItemIds = itemIds == null
+        ? null
+        : List<int>.unmodifiable(itemIds);
+    final frozenProfiles = expectedProfiles == null
+        ? null
+        : List<OpenProfile>.unmodifiable(expectedProfiles);
+    return _run(
+      () async => _open.begin(
+        ownerId,
+        tripId,
+        stage,
+        requestId,
+        purpose,
+        frozenItemIds,
+        frozenProfiles,
+        expectedPhotoContextKey,
+      ),
+      write: true,
+      isBenign: _isBenign,
+    );
+  }
+
+  @override
+  Future<void> publishOpenAnalysis(
+    OpenRequest request,
+    OpenAnalysisResponse response, {
+    required bool Function() isCurrent,
+  }) => _run(
+    () async => _open.publish(request, response, isCurrent),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<void> finishOpenAnalysis(
+    String ownerId,
+    String requestId,
+    AnalysisRunState state, {
+    String? failureCode,
+  }) => _run(
+    () async => _open.finish(ownerId, requestId, state, failureCode),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<void> interruptOpenAnalyses(String ownerId) => _run(
+    () async => _open.interrupt(ownerId),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<OpenOverview> getOpenAnalysis(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+  ) => _run(
+    () async => _open.overview(ownerId, tripId, stage),
+    write: false,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<void> setOpenVerdict(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    OpenResult expected,
+    AnalysisVerdict? verdict, {
+    required bool Function() isCurrent,
+  }) => _run(
+    () async =>
+        _open.setVerdict(ownerId, tripId, stage, expected, verdict, isCurrent),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<OpenReview?> getOpenDiscoveryReview(String ownerId, int tripId) =>
+      _run(
+        () async => _open.review(ownerId, tripId),
+        write: false,
+        isBenign: _isBenign,
+      );
+  @override
+  Future<OpenReceipt> applyOpenDiscovery(
+    OpenReview review,
+    List<OpenChoice> choices, {
+    required bool Function() isCurrent,
+  }) {
+    final frozenChoices = List<OpenChoice>.unmodifiable(choices);
+    return _run(
+      () async => _open.apply(review, frozenChoices, isCurrent),
+      write: true,
+      isBenign: _isBenign,
+    );
+  }
+
+  late final _bundles = _BundleStore(_database);
+  @override
+  Future<InspectionRecordDetail> saveBundleRecordEvidence(
+    RecordEvidenceDraft draft,
+    String requestKey, {
+    required Map<int, String> photoTokens,
+    required Set<int> omittedPositions,
+    required bool Function() isCurrent,
+  }) {
+    final frozenTokens = Map<int, String>.unmodifiable(photoTokens);
+    final frozenOmissions = Set<int>.unmodifiable(omittedPositions);
+    return _run(
+      () async => _BundleRecordStore(_database)
+          .save(draft, requestKey, frozenTokens, frozenOmissions, isCurrent),
+      write: true,
+      isBenign: _isBenign,
+    );
+  }
+
+  @override
+  Future<BundlePhotoSet> getPhotoSet(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+  ) => _run(
+    () async => _bundles.get(ownerId, tripId, stage),
+    write: false,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<BundlePhotoSet> publishPhotoSet(
+    BundlePhotoSet expected,
+    String editKey,
+    List<StagePhoto> photos, {
+    required bool Function() isCurrent,
+  }) {
+    final frozenPhotos = List<StagePhoto>.unmodifiable(photos);
+    return _run(
+      () async => _bundles.publish(expected, editKey, frozenPhotos, isCurrent),
+      write: true,
+      isBenign: _isBenign,
+    );
+  }
+
+  @override
+  Future<PendingPhotoSetRequest?> getPendingPhotoSetRequest() =>
+      _run(() async => _bundles.pending(), write: false, isBenign: _isBenign);
+  @override
+  Future<void> savePendingPhotoSetRequest(
+    PendingPhotoSetRequest request, {
+    required bool Function() isCurrent,
+  }) => _run(
+    () async => _bundles.savePending(request, isCurrent),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<void> cancelPendingPhotoSetRequest(String ownerId, String editKey) =>
+      _run(
+        () async => _bundles.cancelPending(ownerId, editKey),
+        write: true,
+        isBenign: _isBenign,
+      );
+  @override
+  Future<Set<String>> protectedBundlePhotoIds() => _run(
+    () async => _bundles.protectedIds(),
+    write: false,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<BundleAnalysisRequest> beginBundleAnalysis(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    String requestId,
+    BundlePurpose purpose,
+  ) => _run(
+    () async => _bundles.begin(ownerId, tripId, stage, requestId, purpose),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<void> publishBundleAnalysis(
+    BundleAnalysisRequest request,
+    BundleAnalysisResponse response, {
+    required bool Function() isCurrent,
+  }) => _run(
+    () async => _bundles.publishAnalysis(request, response, isCurrent),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<void> finishBundleAnalysis(
+    String ownerId,
+    String requestId,
+    AnalysisRunState state, {
+    String? failureCode,
+  }) => _run(
+    () async => _bundles.finish(ownerId, requestId, state, failureCode),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<void> interruptBundleAnalyses(String ownerId) => _run(
+    () async => _bundles.interrupt(ownerId),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<BundleAnalysisOverview> getBundleAnalysis(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+  ) => _run(
+    () async => _bundles.overview(ownerId, tripId, stage),
+    write: false,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<void> setBundleVerdict(
+    String ownerId,
+    int tripId,
+    ChecklistStage stage,
+    BundleItemResult expected,
+    AnalysisVerdict? verdict, {
+    required bool Function() isCurrent,
+  }) => _run(
+    () async => _bundles.setVerdict(
+      ownerId,
+      tripId,
+      stage,
+      expected,
+      verdict,
+      isCurrent,
+    ),
+    write: true,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<BundleDiscoveryReview?> getBundleDiscoveryReview(
+    String ownerId,
+    int tripId,
+  ) => _run(
+    () async => _bundles.review(ownerId, tripId),
+    write: false,
+    isBenign: _isBenign,
+  );
+  @override
+  Future<DiscoveryReceipt> applyBundleDiscovery(
+    BundleDiscoveryReview review,
+    List<BundleDiscoveryChoice> choices, {
+    required bool Function() isCurrent,
+  }) {
+    final frozenChoices = List<BundleDiscoveryChoice>.unmodifiable(choices);
+    return _run(
+      () async => _bundles.apply(review, frozenChoices, isCurrent),
+      write: true,
+      isBenign: _isBenign,
+    );
+  }
+
   late final _records = _InspectionRecordStore(_database);
   late final _evidence = _RecordEvidenceStore(_database);
   @override
@@ -116,13 +486,21 @@ class SqliteTripRepository
     int tripId,
     ChecklistStage stage,
     String requestKey,
-  ) => _evidence.find(ownerId, tripId, stage, requestKey);
+  ) => _run(
+    () async => _evidence.find(ownerId, tripId, stage, requestKey),
+    write: false,
+    isBenign: _isBenign,
+  );
   @override
   Future<RecordEvidenceDraft> prepareRecordEvidence(
     String ownerId,
     int tripId,
     ChecklistStage stage,
-  ) => _evidence.prepare(ownerId, tripId, stage);
+  ) => _run(
+    () async => _evidence.prepare(ownerId, tripId, stage),
+    write: false,
+    isBenign: _isBenign,
+  );
   @override
   Future<InspectionRecordDetail> saveInspectionRecordEvidence(
     RecordEvidenceDraft draft,
@@ -130,96 +508,167 @@ class SqliteTripRepository
     String? photoToken,
     RecordPhotoStatus? photoStatus,
     required bool Function() isCurrent,
-  }) => _evidence.save(draft, requestKey, photoToken, photoStatus, isCurrent);
+  }) => _run(
+    () async =>
+        _evidence.save(draft, requestKey, photoToken, photoStatus, isCurrent),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
-  Future<Set<String>> allRecordPhotoTokens() => _evidence.tokens();
+  Future<Set<String>> allRecordPhotoTokens() =>
+      _run(() async => _evidence.tokens(), write: false, isBenign: _isBenign);
   @override
   Future<String?> deleteInspectionRecordWithEvidence(
     String ownerId,
     int recordId, {
     bool Function()? isCurrent,
-  }) => _evidence.delete(ownerId, recordId, isCurrent);
+  }) => _run(
+    () async => _evidence.delete(ownerId, recordId, isCurrent),
+    write: true,
+    isBenign: _isBenign,
+  );
   late final _photos = _PhotoStore(_database);
   late final _analyses = _AnalysisStore(_database);
   late final _discoveries = _DiscoveryStore(_database);
   late final _returnReviews = _ReturnReviewStore(_database);
   @override
   Future<ReturnCheckReview> prepareReturnReview(String ownerId, int tripId) =>
-      _returnReviews.prepare(ownerId, tripId);
+      _run(
+        () async => _returnReviews.prepare(ownerId, tripId),
+        write: false,
+        isBenign: _isBenign,
+      );
   @override
   Future<List<PackingItem>> applyReturnReview(
     ReturnCheckReview review,
     Map<int, bool> choices, {
     required bool Function() isCurrent,
-  }) => _returnReviews.apply(review, choices, isCurrent);
+  }) {
+    final frozenChoices = Map<int, bool>.unmodifiable(choices);
+    return _run(
+      () async => _returnReviews.apply(review, frozenChoices, isCurrent),
+      write: true,
+      isBenign: _isBenign,
+    );
+  }
+
   @override
   Future<DiscoveryRequest> beginDiscovery(
     String ownerId,
     int tripId,
     String requestId,
-  ) => _discoveries.begin(ownerId, tripId, requestId);
+  ) => _run(
+    () async => _discoveries.begin(ownerId, tripId, requestId),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<void> publishDiscovery(
     DiscoveryRequest request,
     AnalysisResponse response, {
     required bool Function() isCurrent,
-  }) => _discoveries.publish(request, response, isCurrent);
+  }) => _run(
+    () async => _discoveries.publish(request, response, isCurrent),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<void> finishDiscovery(
     String ownerId,
     String requestId,
     DiscoveryState state, {
     String? failureCode,
-  }) => _discoveries.finish(ownerId, requestId, state, failureCode);
+  }) => _run(
+    () async => _discoveries.finish(ownerId, requestId, state, failureCode),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
-  Future<void> interruptDiscoveries(String ownerId) =>
-      _discoveries.interrupt(ownerId);
+  Future<void> interruptDiscoveries(String ownerId) => _run(
+    () async => _discoveries.interrupt(ownerId),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<DiscoveryReview?> getDiscoveryReview(String ownerId, int tripId) =>
-      _discoveries.get(ownerId, tripId);
+      _run(
+        () async => _discoveries.get(ownerId, tripId),
+        write: false,
+        isBenign: _isBenign,
+      );
   @override
   Future<DiscoveryReceipt> applyDiscovery(
     DiscoveryReview review,
     List<DiscoveryChoice> choices, {
     required bool Function() isCurrent,
-  }) => _discoveries.apply(review, choices, isCurrent);
+  }) {
+    final frozenChoices = List<DiscoveryChoice>.unmodifiable(choices);
+    return _run(
+      () async => _discoveries.apply(review, frozenChoices, isCurrent),
+      write: true,
+      isBenign: _isBenign,
+    );
+  }
 
   @override
   Future<AnalysisOverview> getAnalysis(
     String ownerId,
     int tripId,
     ChecklistStage stage,
-  ) => _analyses.get(ownerId, tripId, stage);
+  ) => _run(
+    () async => _analyses.get(ownerId, tripId, stage),
+    write: false,
+    isBenign: _isBenign,
+  );
   @override
   Future<void> setAnalysisKind(
     String ownerId,
     int tripId,
     int itemId,
     AnalysisKind? kind,
-  ) => _analyses.setKind(ownerId, tripId, itemId, kind);
+  ) => _run(
+    () async => _analyses.setKind(ownerId, tripId, itemId, kind),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<AnalysisRequest> beginAnalysis(
     String ownerId,
     int tripId,
     ChecklistStage stage,
     String requestId,
-  ) => _analyses.begin(ownerId, tripId, stage, requestId);
+  ) => _run(
+    () async => _analyses.begin(ownerId, tripId, stage, requestId),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<void> publishAnalysis(
     AnalysisRequest request,
     AnalysisResponse response, {
     required bool Function() isCurrent,
-  }) => _analyses.publish(request, response, isCurrent);
+  }) => _run(
+    () async => _analyses.publish(request, response, isCurrent),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<void> finishAnalysis(
     String ownerId,
     String requestId,
     AnalysisRunState state, {
     String? failureCode,
-  }) => _analyses.finish(ownerId, requestId, state, failureCode);
+  }) => _run(
+    () async => _analyses.finish(ownerId, requestId, state, failureCode),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
-  Future<void> interruptAnalyses(String ownerId) =>
-      _analyses.interrupt(ownerId);
+  Future<void> interruptAnalyses(String ownerId) => _run(
+    () async => _analyses.interrupt(ownerId),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<void> setAnalysisVerdict(
     String ownerId,
@@ -227,29 +676,55 @@ class SqliteTripRepository
     ChecklistStage stage,
     AnalysisItemResult expected,
     AnalysisVerdict? verdict,
-  ) => _analyses.setVerdict(ownerId, tripId, stage, expected, verdict);
+  ) => _run(
+    () async => _analyses.setVerdict(ownerId, tripId, stage, expected, verdict),
+    write: true,
+    isBenign: _isBenign,
+  );
 
   @override
   Future<StagePhoto?> getPhoto(
     String ownerId,
     int tripId,
     ChecklistStage stage,
-  ) => _photos.get(ownerId, tripId, stage);
+  ) => _run(
+    () async => _photos.get(ownerId, tripId, stage),
+    write: false,
+    isBenign: _isBenign,
+  );
   @override
-  Future<PendingPhotoRequest?> getPendingPhotoRequest() => _photos.pending();
+  Future<PendingPhotoRequest?> getPendingPhotoRequest() =>
+      _run(() async => _photos.pending(), write: false, isBenign: _isBenign);
   @override
-  Future<void> beginPhotoRequest(PendingPhotoRequest request) =>
-      _photos.begin(request);
+  Future<void> beginPhotoRequest(PendingPhotoRequest request) => _run(
+    () async => _photos.begin(request),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
-  Future<void> cancelPhotoRequest(String ownerId, String token) =>
-      _photos.cancel(ownerId, token);
+  Future<void> cancelPhotoRequest(String ownerId, String token) => _run(
+    () async => _photos.cancel(ownerId, token),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<StagePhoto> commitPhoto(
     PendingPhotoRequest request,
     StagePhoto photo,
-  ) => _photos.commit(request, photo);
+  ) => _run(
+    () async => _photos.commit(request, photo),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
-  Future<Set<String>> protectedPhotoIds() => _photos.protectedIds();
+  Future<Set<String>> protectedPhotoIds() => _run(
+    () async => {
+      ...await _photos.protectedIds(),
+      ...await _bundles.protectedIds(),
+    },
+    write: false,
+    isBenign: _isBenign,
+  );
 
   @override
   Future<InspectionRecordDetail> saveInspectionRecord(
@@ -257,7 +732,11 @@ class SqliteTripRepository
     int tripId,
     ChecklistStage stage,
     String requestKey,
-  ) => _records.save(ownerId, tripId, stage, requestKey);
+  ) => _run(
+    () async => _records.save(ownerId, tripId, stage, requestKey),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<RecordPage> listInspectionRecords(
     String ownerId, {
@@ -265,25 +744,38 @@ class SqliteTripRepository
     ChecklistStage? stage,
     RecordCursor? cursor,
     int limit = 30,
-  }) => _records.list(
-    ownerId,
-    tripId: tripId,
-    stage: stage,
-    cursor: cursor,
-    limit: limit,
+  }) => _run(
+    () async => _records.list(
+      ownerId,
+      tripId: tripId,
+      stage: stage,
+      cursor: cursor,
+      limit: limit,
+    ),
+    write: false,
+    isBenign: _isBenign,
   );
   @override
   Future<InspectionRecordDetail> getInspectionRecord(
     String ownerId,
     int recordId,
-  ) => _records.get(ownerId, recordId);
+  ) => _run(
+    () async => _records.get(ownerId, recordId),
+    write: false,
+    isBenign: _isBenign,
+  );
   @override
-  Future<void> deleteInspectionRecord(String ownerId, int recordId) =>
-      _records.delete(ownerId, recordId);
+  Future<void> deleteInspectionRecord(String ownerId, int recordId) => _run(
+    () async => _records.delete(ownerId, recordId),
+    write: true,
+    isBenign: _isBenign,
+  );
 
   static Future<SqliteTripRepository> open({
     DatabaseFactory? factory,
     String? databasePath,
+    StorageHealth? storageHealth,
+    bool recoveryCheck = false,
   }) async {
     final selectedFactory = factory ?? databaseFactory;
     final file =
@@ -292,46 +784,129 @@ class SqliteTripRepository
           await selectedFactory.getDatabasesPath(),
           'chaenggyeotshot.db',
         );
-    final db = await selectedFactory.openDatabase(
-      file,
-      options: OpenDatabaseOptions(
-        version: 8,
-        onUpgrade: upgradeTripDatabase,
-        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-        onCreate: (db, version) async {
-          await db.execute(
-            'CREATE TABLE trips (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id TEXT NOT NULL CHECK(length(trim(owner_id)) > 0), name TEXT NOT NULL CHECK(length(trim(name)) > 0))',
-          );
-          await db.execute(
-            'CREATE INDEX trips_by_owner ON trips(owner_id, id)',
-          );
-          await db.execute(
-            "CREATE TABLE packing_items (id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE RESTRICT, name TEXT NOT NULL CHECK(length(trim(name)) > 0), quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity > 0), memo TEXT NOT NULL DEFAULT '', departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1)), return_checked INTEGER NOT NULL DEFAULT 0 CHECK(return_checked IN (0, 1)), return_target INTEGER NOT NULL DEFAULT 1 CHECK(return_target IN (0, 1)), is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1)))",
-          );
-          await db.execute(
-            'CREATE INDEX items_by_trip ON packing_items(trip_id, id)',
-          );
-          await _InspectionRecordStore.create(db);
-          await _PhotoStore.create(db);
-          await _AnalysisStore.create(db);
-          await _DiscoveryStore.create(db);
-          await _RecordEvidenceStore.create(db);
-        },
-      ),
+    final health =
+        storageHealth ??
+        StorageHealth(
+          markerStore: file == inMemoryDatabasePath || factory != null
+              ? null
+              : FileStorageMarkerStore('$file.recovery.json'),
+        );
+    await health.load();
+    // Existing-file expectation must be durable in the prearm BEFORE opening.
+    await health.configureDatabase(
+      exists:
+          file != inMemoryDatabasePath &&
+          await selectedFactory.databaseExists(file),
     );
-    return SqliteTripRepository._(db);
+    Database? opened;
+    Future<SqliteTripRepository> openChecked() async {
+      final exists =
+          file != inMemoryDatabasePath &&
+          await selectedFactory.databaseExists(file);
+      if (health.marker.expectExisting && !exists ||
+          exists &&
+              (await FileSystemEntity.type(file, followLinks: false) !=
+                      FileSystemEntityType.file ||
+                  await File(file).length() < 100)) {
+        throw const StorageFailure(StorageFailureCause.databaseCorrupt);
+      }
+      await health.configureDatabase(exists: exists);
+      final db = await selectedFactory.openDatabase(
+        file,
+        options: OpenDatabaseOptions(
+          version: 10,
+          onUpgrade: _upgradeStorageDatabase,
+          onConfigure: (db) async {
+            if (exists) {
+              final version = await db.getVersion();
+              if (version < 1 || version > 10) {
+                throw const StorageFailure(
+                  StorageFailureCause.incompatibleData,
+                );
+              }
+            }
+            await db.execute('PRAGMA foreign_keys = ON');
+          },
+          onCreate: (db, version) async {
+            await db.execute(
+              'CREATE TABLE trips (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id TEXT NOT NULL CHECK(length(trim(owner_id)) > 0), name TEXT NOT NULL CHECK(length(trim(name)) > 0))',
+            );
+            await db.execute(
+              'CREATE INDEX trips_by_owner ON trips(owner_id, id)',
+            );
+            await db.execute(
+              "CREATE TABLE packing_items (id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE RESTRICT, name TEXT NOT NULL CHECK(length(trim(name)) > 0), quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity > 0), memo TEXT NOT NULL DEFAULT '', departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1)), return_checked INTEGER NOT NULL DEFAULT 0 CHECK(return_checked IN (0, 1)), return_target INTEGER NOT NULL DEFAULT 1 CHECK(return_target IN (0, 1)), is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1)))",
+            );
+            await db.execute(
+              'CREATE INDEX items_by_trip ON packing_items(trip_id, id)',
+            );
+            await _InspectionRecordStore.create(db);
+            await _PhotoStore.create(db);
+            await _AnalysisStore.create(db);
+            await _DiscoveryStore.create(db);
+            await _RecordEvidenceStore.create(db);
+            await _BundleStore.create(db);
+            await _OpenStore.create(db);
+            await _OpenRecordStore.create(db);
+          },
+        ),
+      );
+      opened = db;
+      final repository = SqliteTripRepository._(db, health);
+      await repository._checkStructure();
+      if (recoveryCheck) {
+        await repository._checkAllStorage();
+      }
+      await health.markInitialized();
+      return repository;
+    }
+
+    try {
+      if (recoveryCheck) {
+        late SqliteTripRepository repository;
+        await health.recheck(() async {
+          repository = await openChecked();
+        });
+        return repository;
+      }
+      return await health.run(openChecked, write: true);
+    } catch (e) {
+      // This connection belongs to this failed open, never an active repository.
+      if (opened != null) {
+        await opened!.close();
+      }
+      final safe = StorageFailure.classify(e);
+      await health.reportFailure(safe);
+      throw safe;
+    }
   }
 
-  Future<void> close() => _database.close();
-  @override
-  Future<List<Trip>> listTrips(String ownerId) async {
-    _validateOwner(ownerId);
-    final rows = await _database.rawQuery(
-      'SELECT t.id, t.name, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.owner_id = ? GROUP BY t.id, t.name ORDER BY t.id',
-      [ownerId],
-    );
-    return rows.map(_tripFromRow).toList(growable: false);
+  Future<void> recheckStorage() => storageHealth.recheck(_checkAllStorage);
+  Future<void> resumeStorage() => storageHealth.resume();
+
+  Future<void> close() async {
+    _closing = true;
+    if (storageHealth.markerStore is! MemoryStorageMarkerStore) {
+      while (_tasks.isNotEmpty) {
+        await Future.wait(_tasks.toList());
+      }
+    }
+    await _database.close();
   }
+
+  @override
+  Future<List<Trip>> listTrips(String ownerId) => _run(
+    () async {
+      _validateOwner(ownerId);
+      final rows = await _database.rawQuery(
+        'SELECT t.id, t.name, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.owner_id = ? GROUP BY t.id, t.name ORDER BY t.id',
+        [ownerId],
+      );
+      return rows.map(_tripFromRow).toList(growable: false);
+    },
+    write: false,
+    isBenign: _isBenign,
+  );
 
   static const _counts =
       'COUNT(p.id) AS item_count, '
@@ -351,28 +926,35 @@ class SqliteTripRepository
   );
 
   @override
-  Future<Trip> createTrip(String ownerId, String name) async {
-    _validateOwner(ownerId);
-    final normalized = _name(name, '여행');
-    final id = await _database.insert('trips', {
-      'owner_id': ownerId,
-      'name': normalized,
-    });
-    return Trip(id: id, name: normalized);
-  }
+  Future<Trip> createTrip(String ownerId, String name) => _run(
+    () async {
+      _validateOwner(ownerId);
+      final normalized = _name(name, '여행');
+      final id = await _database.insert('trips', {
+        'owner_id': ownerId,
+        'name': normalized,
+      });
+      return Trip(id: id, name: normalized);
+    },
+    write: true,
+    isBenign: _isBenign,
+  );
 
   @override
-  Future<List<PackingItem>> listItems(String ownerId, int tripId) =>
-      _database.transaction((txn) async {
-        await _checkTrip(txn, ownerId, tripId);
-        final rows = await txn.query(
-          'packing_items',
-          where: 'trip_id = ?',
-          whereArgs: [tripId],
-          orderBy: 'id',
-        );
-        return rows.map(_itemFromRow).toList(growable: false);
-      });
+  Future<List<PackingItem>> listItems(String ownerId, int tripId) => _run(
+    () async => _database.transaction((txn) async {
+      await _checkTrip(txn, ownerId, tripId);
+      final rows = await txn.query(
+        'packing_items',
+        where: 'trip_id = ?',
+        whereArgs: [tripId],
+        orderBy: 'id',
+      );
+      return rows.map(_itemFromRow).toList(growable: false);
+    }),
+    write: false,
+    isBenign: _isBenign,
+  );
   @override
   Future<PackingItem> addItem(
     String ownerId,
@@ -380,7 +962,11 @@ class SqliteTripRepository
     String name,
     int quantity,
     String memo,
-  ) => _addItem(ownerId, tripId, name, quantity, memo, false);
+  ) => _run(
+    () async => _addItem(ownerId, tripId, name, quantity, memo, false),
+    write: true,
+    isBenign: _isBenign,
+  );
   @override
   Future<PackingItem> addReturnItem(
     String ownerId,
@@ -388,7 +974,11 @@ class SqliteTripRepository
     String name,
     int quantity,
     String memo,
-  ) => _addItem(ownerId, tripId, name, quantity, memo, true);
+  ) => _run(
+    () async => _addItem(ownerId, tripId, name, quantity, memo, true),
+    write: true,
+    isBenign: _isBenign,
+  );
 
   Future<PackingItem> _addItem(
     String ownerId,
@@ -416,47 +1006,61 @@ class SqliteTripRepository
   }
 
   static void _validateOwner(String ownerId) {
-    if (ownerId.trim().isEmpty) throw const TripAccessException();
+    if (ownerId.trim().isEmpty) {
+      throw const TripAccessException();
+    }
   }
 
   @override
-  Future<Trip> updateTrip(String ownerId, int tripId, String name) async {
-    final normalized = _name(name, '여행');
-    return _database.transaction((txn) async {
-      await _checkTrip(txn, ownerId, tripId);
-      _requireChanged(
-        await txn.update(
-          'trips',
-          {'name': normalized},
-          where: 'id = ? AND owner_id = ?',
-          whereArgs: [tripId, ownerId],
-        ),
-      );
-      final rows = await txn.rawQuery(
-        'SELECT t.id, t.name, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.id = ? AND t.owner_id = ? GROUP BY t.id, t.name',
-        [tripId, ownerId],
-      );
-      return _tripFromRow(rows.single);
-    });
-  }
-
-  @override
-  Future<void> deleteTrip(String ownerId, int tripId) =>
-      _database.transaction((txn) async {
+  Future<Trip> updateTrip(String ownerId, int tripId, String name) => _run(
+    () async {
+      final normalized = _name(name, '여행');
+      return _database.transaction((txn) async {
         await _checkTrip(txn, ownerId, tripId);
-        await txn.delete(
-          'packing_items',
-          where: 'trip_id = ?',
-          whereArgs: [tripId],
-        );
         _requireChanged(
-          await txn.delete(
+          await txn.update(
             'trips',
+            {'name': normalized},
             where: 'id = ? AND owner_id = ?',
             whereArgs: [tripId, ownerId],
           ),
         );
+        final rows = await txn.rawQuery(
+          'SELECT t.id, t.name, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.id = ? AND t.owner_id = ? GROUP BY t.id, t.name',
+          [tripId, ownerId],
+        );
+        return _tripFromRow(rows.single);
       });
+    },
+    write: true,
+    isBenign: _isBenign,
+  );
+
+  @override
+  Future<void> deleteTrip(String ownerId, int tripId) => _run(
+    () async => _database.transaction((txn) async {
+      await _checkTrip(txn, ownerId, tripId);
+      await txn.delete(
+        'open_analysis_runs',
+        where: 'owner_id=? AND trip_id=?',
+        whereArgs: [ownerId, tripId],
+      );
+      await txn.delete(
+        'packing_items',
+        where: 'trip_id = ?',
+        whereArgs: [tripId],
+      );
+      _requireChanged(
+        await txn.delete(
+          'trips',
+          where: 'id = ? AND owner_id = ?',
+          whereArgs: [tripId, ownerId],
+        ),
+      );
+    }),
+    write: true,
+    isBenign: _isBenign,
+  );
 
   @override
   Future<PackingItem> updateItem(
@@ -466,37 +1070,46 @@ class SqliteTripRepository
     String name,
     int quantity,
     String memo,
-  ) async {
-    final normalized = _name(name, '준비물');
-    if (quantity < 1) {
-      throw const RegistrationException('수량은 1 이상의 정수로 입력해주세요.');
-    }
-    return _database.transaction((txn) async {
-      await _checkTrip(txn, ownerId, tripId);
-      _requireChanged(
-        await txn.update(
-          'packing_items',
-          {'name': normalized, 'quantity': quantity, 'memo': memo.trim()},
-          where: 'id = ? AND trip_id = ?',
-          whereArgs: [itemId, tripId],
-        ),
-      );
-      return _readItem(txn, tripId, itemId);
-    });
-  }
-
-  @override
-  Future<void> deleteItem(String ownerId, int tripId, int itemId) =>
-      _database.transaction((txn) async {
+  ) => _run(
+    () async {
+      final normalized = _name(name, '준비물');
+      if (quantity < 1) {
+        throw const RegistrationException('수량은 1 이상의 정수로 입력해주세요.');
+      }
+      return _database.transaction((txn) async {
         await _checkTrip(txn, ownerId, tripId);
         _requireChanged(
-          await txn.delete(
+          await txn.update(
             'packing_items',
+            {'name': normalized, 'quantity': quantity, 'memo': memo.trim()},
             where: 'id = ? AND trip_id = ?',
             whereArgs: [itemId, tripId],
           ),
         );
+        return _readItem(txn, tripId, itemId);
       });
+    },
+    write: true,
+    isBenign: _isBenign,
+  );
+
+  @override
+  Future<void> deleteItem(String ownerId, int tripId, int itemId) => _run(
+    () async => _database.transaction((txn) async {
+      await _checkTrip(txn, ownerId, tripId);
+      final openBefore = await _open.capture(txn, ownerId, tripId);
+      _requireChanged(
+        await txn.delete(
+          'packing_items',
+          where: 'id = ? AND trip_id = ?',
+          whereArgs: [itemId, tripId],
+        ),
+      );
+      await _open.changed(txn, ownerId, tripId, openBefore);
+    }),
+    write: true,
+    isBenign: _isBenign,
+  );
 
   @override
   Future<PackingItem> setDepartureChecked(
@@ -504,13 +1117,17 @@ class SqliteTripRepository
     int tripId,
     int itemId,
     bool checked,
-  ) => _setFlag(
-    ownerId,
-    tripId,
-    itemId,
-    'departure_checked',
-    checked,
-    ' AND is_return_only = 0',
+  ) => _run(
+    () async => _setFlag(
+      ownerId,
+      tripId,
+      itemId,
+      'departure_checked',
+      checked,
+      ' AND is_return_only = 0',
+    ),
+    write: true,
+    isBenign: _isBenign,
   );
   @override
   Future<PackingItem> setReturnChecked(
@@ -518,13 +1135,17 @@ class SqliteTripRepository
     int tripId,
     int itemId,
     bool checked,
-  ) => _setFlag(
-    ownerId,
-    tripId,
-    itemId,
-    'return_checked',
-    checked,
-    ' AND return_target = 1',
+  ) => _run(
+    () async => _setFlag(
+      ownerId,
+      tripId,
+      itemId,
+      'return_checked',
+      checked,
+      ' AND return_target = 1',
+    ),
+    write: true,
+    isBenign: _isBenign,
   );
   @override
   Future<PackingItem> setReturnTarget(
@@ -532,7 +1153,11 @@ class SqliteTripRepository
     int tripId,
     int itemId,
     bool target,
-  ) => _setFlag(ownerId, tripId, itemId, 'return_target', target, '');
+  ) => _run(
+    () async => _setFlag(ownerId, tripId, itemId, 'return_target', target, ''),
+    write: true,
+    isBenign: _isBenign,
+  );
 
   Future<PackingItem> _setFlag(
     String ownerId,
@@ -543,6 +1168,9 @@ class SqliteTripRepository
     String eligibility,
   ) => _database.transaction((txn) async {
     await _checkTrip(txn, ownerId, tripId);
+    final openBefore = column == 'return_target'
+        ? await _open.capture(txn, ownerId, tripId)
+        : null;
     _requireChanged(
       await txn.update(
         'packing_items',
@@ -551,11 +1179,16 @@ class SqliteTripRepository
         whereArgs: [itemId, tripId],
       ),
     );
+    if (openBefore != null) {
+      await _open.changed(txn, ownerId, tripId, openBefore);
+    }
     return _readItem(txn, tripId, itemId);
   });
 
   static void _requireChanged(int count) {
-    if (count != 1) throw const TripAccessException();
+    if (count != 1) {
+      throw const TripAccessException();
+    }
   }
 
   static Future<PackingItem> _readItem(
@@ -568,7 +1201,9 @@ class SqliteTripRepository
       where: 'id = ? AND trip_id = ?',
       whereArgs: [itemId, tripId],
     );
-    if (rows.length != 1) throw const TripAccessException();
+    if (rows.length != 1) {
+      throw const TripAccessException();
+    }
     return _itemFromRow(rows.single);
   }
 
@@ -586,7 +1221,9 @@ class SqliteTripRepository
 
   static String _name(String value, String label) {
     final name = value.trim();
-    if (name.isEmpty) throw RegistrationException('$label 이름을 입력해주세요.');
+    if (name.isEmpty) {
+      throw RegistrationException('$label 이름을 입력해주세요.');
+    }
     return name;
   }
 
@@ -603,7 +1240,9 @@ class SqliteTripRepository
       whereArgs: [tripId, ownerId],
       limit: 1,
     );
-    if (rows.isEmpty) throw const TripAccessException();
+    if (rows.isEmpty) {
+      throw const TripAccessException();
+    }
   }
 }
 
@@ -643,5 +1282,12 @@ Future<void> upgradeTripDatabase(
   }
   if (oldVersion < 8 && newVersion >= 8) {
     await _RecordEvidenceStore.create(db);
+  }
+  if (oldVersion < 9 && newVersion >= 9) {
+    await _BundleStore.create(db);
+  }
+  if (oldVersion < 10 && newVersion >= 10) {
+    await _OpenStore.create(db);
+    await _OpenRecordStore.create(db);
   }
 }

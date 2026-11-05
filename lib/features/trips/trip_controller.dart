@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../storage/storage_failure.dart';
 import 'trip_models.dart';
 import 'trip_repository.dart';
 
@@ -14,10 +15,14 @@ class TripController extends ChangeNotifier {
   final Future<void> Function()? onTripDeleted;
   List<Trip> trips = [];
   bool loading = false;
+  bool hasLoaded = false;
+  bool get showingLastConfirmed => error != null && hasLoaded;
   bool mutating = false;
   String? error;
   bool _disposed = false;
   int _loadGeneration = 0;
+  final _uncertainRenames = <int, ({String expected, String desired})>{};
+  final _uncertainDeletes = <int>{};
   bool get active => !_disposed;
 
   Future<void> load() async {
@@ -30,9 +35,11 @@ class TripController extends ChangeNotifier {
       final result = await repository.listTrips(ownerId);
       if (_disposed || generation != _loadGeneration) return;
       trips = List.unmodifiable(result);
-    } catch (_) {
+      hasLoaded = true;
+    } catch (failure) {
       if (_disposed || generation != _loadGeneration) return;
-      error = '여행을 불러오지 못했어요. 다시 시도해주세요.';
+      error =
+          '${StorageFailure.classify(failure).message}${hasLoaded ? ' 마지막 확인 상태예요.' : ' 여행 목록을 확인하지 못했어요.'}';
     } finally {
       if (!_disposed && generation == _loadGeneration) {
         loading = false;
@@ -77,12 +84,87 @@ class TripController extends ChangeNotifier {
   Future<Trip> createTrip(String name) =>
       mutate(() => repository.createTrip(ownerId, name), replaceTrip);
 
-  Future<Trip> renameTrip(int tripId, String name) =>
-      mutate(() => repository.updateTrip(ownerId, tripId, name), replaceTrip);
+  Future<List<String>> listRegistrationEntries() async {
+    ensureActive();
+    final result = await repository.listTrips(ownerId);
+    ensureActive();
+    trips = List.unmodifiable(result);
+    hasLoaded = true;
+    error = null;
+    notifyListeners();
+    return result.map((trip) => trip.name).toList(growable: false);
+  }
+
+  Future<Trip> renameTrip(int tripId, String name) => mutate(() async {
+    final desired = name.trim();
+    final pending = _uncertainRenames[tripId];
+    var expected =
+        pending?.expected ??
+        trips.where((t) => t.id == tripId).firstOrNull?.name;
+    if (pending != null || expected == null) {
+      final latest = await repository.listTrips(ownerId);
+      ensureActive();
+      final current = latest.where((t) => t.id == tripId).firstOrNull;
+      if (current == null) {
+        trips = List.unmodifiable(latest);
+        notifyListeners();
+        throw const RegistrationException(
+          '이 여행은 현재 목록에 없어요. 입력은 유지했으니 목록을 확인해주세요.',
+        );
+      }
+      if (pending != null) {
+        if (current.name == desired) {
+          _uncertainRenames.remove(tripId);
+          return current;
+        }
+        if (current.name != pending.expected) {
+          replaceTrip(current);
+          _uncertainRenames[tripId] = (
+            expected: current.name,
+            desired: desired,
+          );
+          throw RegistrationException(
+            '현재 저장된 여행 이름은 ‘${current.name}’이에요. 입력은 유지했어요. 내용을 확인한 뒤 다시 저장해주세요.',
+          );
+        }
+      }
+      expected = current.name;
+    }
+    try {
+      final saved = await repository.updateTrip(ownerId, tripId, desired);
+      _uncertainRenames.remove(tripId);
+      return saved;
+    } on StorageFailure catch (failure) {
+      if (failure.resultUncertain ||
+          failure.cause == StorageFailureCause.resultUnknown) {
+        _uncertainRenames[tripId] = (expected: expected, desired: desired);
+      }
+      rethrow;
+    }
+  }, replaceTrip);
 
   Future<void> deleteTrip(int tripId) async {
     await mutate<void>(
-      () => repository.deleteTrip(ownerId, tripId),
+      () async {
+        if (_uncertainDeletes.contains(tripId)) {
+          final latest = await repository.listTrips(ownerId);
+          ensureActive();
+          if (!latest.any((trip) => trip.id == tripId)) {
+            _uncertainDeletes.remove(tripId);
+            return;
+          }
+        }
+        try {
+          await repository.deleteTrip(ownerId, tripId);
+          _uncertainDeletes.remove(tripId);
+        } on StorageFailure catch (failure) {
+          if (failure.resultUncertain ||
+              failure.cause == StorageFailureCause.resultUnknown) {
+            _uncertainDeletes.add(tripId);
+          }
+          rethrow;
+        }
+      },
       (_) =>
           trips = List.unmodifiable(trips.where((trip) => trip.id != tripId)),
     );

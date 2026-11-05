@@ -235,39 +235,41 @@ class _PhotoStore {
     'height': photo.info.height,
   };
 
-  static PendingPhotoRequest _requestFromRow(Map<String, Object?> row) {
-    final request = PendingPhotoRequest(
-      token: row['request_token'] as String,
-      ownerId: row['owner_id'] as String,
-      tripId: row['trip_id'] as int,
-      stage: ChecklistStage.values.byName(row['stage'] as String),
-      source: PhotoSource.values.byName(row['source'] as String),
-      expectedPhotoId: row['expected_photo_id'] as String?,
-      startedAtUtcMs: row['started_at_utc_ms'] as int,
-    );
-    _validateRequest(request);
-    return request;
-  }
+  static PendingPhotoRequest _requestFromRow(Map<String, Object?> row) =>
+      _decodeStored(() {
+        final request = PendingPhotoRequest(
+          token: row['request_token'] as String,
+          ownerId: row['owner_id'] as String,
+          tripId: row['trip_id'] as int,
+          stage: ChecklistStage.values.byName(row['stage'] as String),
+          source: PhotoSource.values.byName(row['source'] as String),
+          expectedPhotoId: row['expected_photo_id'] as String?,
+          startedAtUtcMs: row['started_at_utc_ms'] as int,
+        );
+        _validateRequest(request);
+        return request;
+      });
 
-  static StagePhoto _photoFromRow(Map<String, Object?> row) {
-    final photo = StagePhoto(
-      id: row['photo_id'] as String,
-      ownerId: row['owner_id'] as String,
-      tripId: row['trip_id'] as int,
-      stage: ChecklistStage.values.byName(row['stage'] as String),
-      source: PhotoSource.values.byName(row['source'] as String),
-      addedAtUtcMs: row['added_at_utc_ms'] as int,
-      utcOffsetMinutes: row['utc_offset_minutes'] as int,
-      info: PhotoImageInfo(
-        mimeType: row['mime_type'] as String,
-        byteLength: row['byte_length'] as int,
-        width: row['width'] as int,
-        height: row['height'] as int,
-      ),
-    );
-    _validatePhoto(photo);
-    return photo;
-  }
+  static StagePhoto _photoFromRow(Map<String, Object?> row) =>
+      _decodeStored(() {
+        final photo = StagePhoto(
+          id: row['photo_id'] as String,
+          ownerId: row['owner_id'] as String,
+          tripId: row['trip_id'] as int,
+          stage: ChecklistStage.values.byName(row['stage'] as String),
+          source: PhotoSource.values.byName(row['source'] as String),
+          addedAtUtcMs: row['added_at_utc_ms'] as int,
+          utcOffsetMinutes: row['utc_offset_minutes'] as int,
+          info: PhotoImageInfo(
+            mimeType: row['mime_type'] as String,
+            byteLength: row['byte_length'] as int,
+            width: row['width'] as int,
+            height: row['height'] as int,
+          ),
+        );
+        _validatePhoto(photo);
+        return photo;
+      });
 
   static final _tokenPattern = RegExp(r'^[0-9a-f]{48}$');
   static void _validateToken(String token) {

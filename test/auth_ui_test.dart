@@ -5,12 +5,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:chaenggyeotshot/app.dart';
 import 'package:chaenggyeotshot/features/auth/auth_gateway.dart';
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
 import 'support/delegating_repository.dart';
 
 class FakeAuth implements AuthGateway {
+  @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
   AuthUser? current;
   final events = StreamController<AuthUser?>.broadcast();
   Completer<void>? pending;
@@ -123,6 +127,75 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'password visibility can be changed without losing input or signing in',
+    (tester) async {
+      await start(tester);
+      await tester.enterText(
+        find.byKey(const Key('email')),
+        'alice@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const Key('password')),
+        'private-input',
+      );
+      await tester.tap(find.byTooltip('비밀번호 보기'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextFormField>(find.byKey(const Key('password')))
+            .controller!
+            .text,
+        'private-input',
+      );
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: find.byKey(const Key('password')),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .obscureText,
+        isFalse,
+      );
+      await tester.tap(find.byTooltip('비밀번호 숨기기'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: find.byKey(const Key('password')),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .obscureText,
+        isTrue,
+      );
+      expect(auth.submissions, 0);
+      await tester.tap(find.text('회원가입').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('confirm-password')),
+        'private-input',
+      );
+      await tester.tap(find.byTooltip('비밀번호 확인 보기'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: find.byKey(const Key('confirm-password')),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .obscureText,
+        isFalse,
+      );
+      expect(auth.submissions, 0);
+    },
+  );
+
   for (final fail in [false, true]) {
     testWidgets(
       'system back cannot dismiss a pending item save (failure: $fail)',
@@ -152,7 +225,9 @@ void main() {
         if (fail) {
           expect(find.byKey(const Key('item-name')), findsOneWidget);
           expect(
-            find.text('저장하지 못했어요. 입력 내용을 확인하고 다시 시도해주세요.'),
+            find.text(
+              const StorageFailure(StorageFailureCause.resultUnknown).message,
+            ),
             findsOneWidget,
           );
           expect(await repository.listItems('alice', trip.id), isEmpty);
@@ -271,7 +346,12 @@ void main() {
     await tester.enterText(find.byKey(const Key('item-name')), '여권');
     await tester.tap(find.text('저장'));
     await tester.pumpAndSettle();
-    expect(find.text('저장하지 못했어요. 입력 내용을 확인하고 다시 시도해주세요.'), findsOneWidget);
+    expect(
+      find.text(
+        const StorageFailure(StorageFailureCause.resultUnknown).message,
+      ),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('item-name')), findsOneWidget);
     expect(find.text('여권'), findsOneWidget);
     final trip = (await repository.listTrips('alice')).single;

@@ -37,6 +37,27 @@ class FirebaseAuthGateway implements AuthGateway {
   });
 
   @override
+  Future<void> sendPasswordResetEmail(String email) async {
+    try {
+      await _auth.setLanguageCode('ko');
+      await _auth.sendPasswordResetEmail(email: email.trim());
+    } on FirebaseAuthException catch (error) {
+      if (error.code == 'user-not-found' || error.code == 'user-disabled') {
+        return;
+      }
+      throw AuthFailure(switch (error.code) {
+        'invalid-email' => '이메일 주소를 확인해주세요.',
+        'network-request-failed' => '인터넷 연결을 확인하고 다시 시도해주세요.',
+        'too-many-requests' => '요청이 많아요. 잠시 후 다시 시도해주세요.',
+        'operation-not-allowed' ||
+        'invalid-api-key' ||
+        'app-not-authorized' => '재설정 연결을 준비 중이에요. 잠시 후 다시 시도해주세요.',
+        _ => '요청을 처리하지 못했어요. 잠시 후 다시 시도해주세요.',
+      }, code: error.code == 'too-many-requests' ? 'reset-rate-limited' : null);
+    }
+  }
+
+  @override
   Future<void> signOut() => _request(_auth.signOut);
 }
 

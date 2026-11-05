@@ -1,3 +1,5 @@
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -64,7 +66,7 @@ void main() {
       );
       try {
         final db = await databaseFactoryFfi.openDatabase(file);
-        expect(await db.getVersion(), 8);
+        expect(await db.getVersion(), 10);
         for (final table in tables) {
           expect(await db.query(table), before[table], reason: table);
         }
@@ -119,7 +121,13 @@ void main() {
             factory: databaseFactoryFfi,
             databasePath: file,
           ),
-          throwsA(isA<DatabaseException>()),
+          throwsA(
+            isA<StorageFailure>().having(
+              (failure) => failure.cause,
+              'safe cause',
+              StorageFailureCause.incompatibleData,
+            ),
+          ),
         );
         db = await databaseFactoryFfi.openDatabase(file);
         expect(await db.getVersion(), 7);

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
@@ -33,7 +35,7 @@ void main() {
     'v2 upgrade preserves every old value and departure check across reopening',
     () async {
       final db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 8);
+      expect(await db.getVersion(), 10);
       final items = await repo.listItems('alice', 41);
       expect(items.map((dynamic i) => i.id), [81, 82]);
       expect(items.first.name, '수건');
@@ -158,7 +160,13 @@ void main() {
           factory: databaseFactoryFfi,
           databasePath: broken,
         ),
-        throwsA(isA<DatabaseException>()),
+        throwsA(
+          isA<StorageFailure>().having(
+            (e) => e.cause,
+            'safe cause',
+            StorageFailureCause.incompatibleData,
+          ),
+        ),
       );
       db = await databaseFactoryFfi.openDatabase(broken);
       expect(await db.getVersion(), 2);

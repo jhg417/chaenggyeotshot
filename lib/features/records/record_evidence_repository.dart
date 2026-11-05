@@ -28,3 +28,13 @@ abstract interface class RecordEvidenceRepository {
     bool Function()? isCurrent,
   });
 }
+
+abstract interface class BundleRecordEvidenceRepository {
+  Future<InspectionRecordDetail> saveBundleRecordEvidence(
+    RecordEvidenceDraft draft,
+    String requestKey, {
+    required Map<int, String> photoTokens,
+    required Set<int> omittedPositions,
+    required bool Function() isCurrent,
+  });
+}

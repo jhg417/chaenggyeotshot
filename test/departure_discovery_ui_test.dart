@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'support/analysis_fixture.dart';
+import 'support/storage_test_operation.dart';
 
 class _Repository implements AnalysisRepository, DepartureDiscoveryRepository {
   @override
@@ -397,7 +398,7 @@ void main() {
       }))!;
       addTearDown(() async {
         await tester.pumpWidget(const SizedBox.shrink());
-        await tester.runAsync(() async {
+        await pumpStorageOperation(tester, () async {
           await repository.close();
           await directory.delete(recursive: true);
         });
@@ -451,7 +452,10 @@ void main() {
         isNull,
       );
       expect(
-        await tester.runAsync(() => repository.listItems('alice', 41)),
+        await pumpStorageOperation(
+          tester,
+          () => repository.listItems('alice', 41),
+        ),
         isEmpty,
       );
       expect(applies, 0);
@@ -473,7 +477,7 @@ void main() {
       await tester.tap(find.byKey(const Key('discovery-apply')));
       for (
         var i = 0;
-        i < 100 &&
+        i < 500 &&
             find.byKey(const Key('discovery-apply')).evaluate().isNotEmpty;
         i++
       ) {
@@ -484,7 +488,8 @@ void main() {
       }
       expect(find.byKey(const Key('discovery-apply')), findsNothing);
       expect(applies, 1);
-      final items = (await tester.runAsync(
+      final items = (await pumpStorageOperation(
+        tester,
         () => repository.listItems('alice', 41),
       ))!;
       expect(items.length, 2);

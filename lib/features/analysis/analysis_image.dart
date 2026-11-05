@@ -1,9 +1,11 @@
 import 'dart:math' as math;
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../photos/photo_file_store.dart';
 import '../photos/photo_models.dart';
+import '../storage/storage_failure.dart';
 import 'analysis_models.dart';
 
 abstract interface class AnalysisImageSource {
@@ -37,7 +39,7 @@ class StoredAnalysisImageSource implements AnalysisImageSource {
           descriptor.height != photo.info.height) {
         throw const AnalysisFailure('INVALID_INPUT');
       }
-      for (final side in [2048, 1536, 1024]) {
+      for (final side in [1536, 1024]) {
         final scale = math.min(
           1.0,
           side / math.max(descriptor.width, descriptor.height),
@@ -71,6 +73,16 @@ class StoredAnalysisImageSource implements AnalysisImageSource {
       throw const AnalysisFailure('IMAGE_TOO_LARGE');
     } on AnalysisFailure {
       rethrow;
+    } on PhotoFailure catch (error) {
+      throw AnalysisFailure(
+        'INVALID_INPUT',
+        storageFailure: error.storageFailure,
+      );
+    } on FileSystemException catch (error) {
+      throw AnalysisFailure(
+        'INVALID_INPUT',
+        storageFailure: StorageFailure.classify(error, photo: true),
+      );
     } catch (_) {
       throw const AnalysisFailure('INVALID_INPUT');
     } finally {
@@ -79,3 +91,11 @@ class StoredAnalysisImageSource implements AnalysisImageSource {
     }
   }
 }
+
+/// Carries local IO failures through legacy analysis failure codes unchanged.
+StorageFailure? analysisStorageFailure(Object error) => switch (error) {
+  StorageFailure failure => failure,
+  PhotoFailure failure => failure.storageFailure,
+  AnalysisFailure failure => failure.storageFailure,
+  _ => null,
+};

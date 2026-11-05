@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:chaenggyeotshot/features/analysis/analysis_models.dart';
 import 'package:chaenggyeotshot/features/analysis/discovery_models.dart';
 import 'package:chaenggyeotshot/features/records/record_evidence_models.dart';
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
@@ -230,6 +231,11 @@ void main() {
       'manual',
     );
     final db = await databaseFactoryFfi.openDatabase(file);
+    final evidence = (await db.query(
+      'inspection_record_evidence',
+      where: 'record_id=?',
+      whereArgs: [saved.summary.id],
+    )).single;
     await db.delete(
       'inspection_record_evidence',
       where: 'record_id=?',
@@ -238,6 +244,29 @@ void main() {
     final detail = await repo.getInspectionRecord('alice', saved.summary.id);
     expect(detail.evidenceError, isTrue);
     expect(detail.items.length, 3);
+    expect(repo.storageHealth.isPaused, isTrue);
+    await expectLater(
+      repo.deleteInspectionRecord('alice', saved.summary.id),
+      throwsA(
+        isA<StorageFailure>().having(
+          (failure) => failure.cause,
+          'cause',
+          StorageFailureCause.incompatibleData,
+        ),
+      ),
+    );
+    expect(
+      (await db.query(
+        'inspection_records',
+        where: 'id=?',
+        whereArgs: [saved.summary.id],
+      )).length,
+      1,
+    );
+    // Restore only the evidence row deleted deliberately by this fixture.
+    await db.insert('inspection_record_evidence', evidence);
+    await repo.recheckStorage();
+    await repo.resumeStorage();
     await repo.deleteInspectionRecord('alice', saved.summary.id);
   });
 
@@ -249,6 +278,11 @@ void main() {
       'unknown',
     );
     final db = await databaseFactoryFfi.openDatabase(file);
+    final evidence = (await db.query(
+      'inspection_record_evidence',
+      where: 'record_id=?',
+      whereArgs: [saved.summary.id],
+    )).single;
     await db.execute('PRAGMA ignore_check_constraints=ON');
     await db.update(
       'inspection_record_evidence',
@@ -261,10 +295,26 @@ void main() {
     expect(detail.items.length, 3);
     expect(detail.evidenceError, isTrue);
     expect(detail.summary.evidenceError, isTrue);
+    expect(repo.storageHealth.isPaused, isTrue);
     await expectLater(
       repo.allRecordPhotoTokens(),
-      throwsA(isA<FormatException>()),
+      throwsA(
+        isA<StorageFailure>().having(
+          (failure) => failure.cause,
+          'cause',
+          StorageFailureCause.incompatibleData,
+        ),
+      ),
     );
+    // Restore only the format value deliberately corrupted by this fixture.
+    await db.update(
+      'inspection_record_evidence',
+      {'evidence_format': evidence['evidence_format']},
+      where: 'record_id=?',
+      whereArgs: [saved.summary.id],
+    );
+    await repo.recheckStorage();
+    await repo.resumeStorage();
     await repo.deleteInspectionRecord('alice', saved.summary.id);
   });
 
@@ -349,8 +399,18 @@ void main() {
           photoStatus: RecordPhotoStatus.omittedByUser,
           isCurrent: () => true,
         ),
-        throwsA(isA<DatabaseException>()),
+        throwsA(
+          isA<StorageFailure>().having(
+            (failure) => failure.cause,
+            'cause',
+            StorageFailureCause.resultUnknown,
+          ),
+        ),
       );
+      expect(repo.storageHealth.isPaused, isTrue);
+      await db.execute('DROP TRIGGER reject_evidence');
+      await repo.recheckStorage();
+      await repo.resumeStorage();
       expect((await repo.listInspectionRecords('alice')).records.length, 1);
       expect((await db.query('inspection_record_items')).length, 3);
       expect((await db.query('inspection_record_evidence')).length, 1);

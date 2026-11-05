@@ -9,6 +9,8 @@ import 'features/trips/trip_workspace.dart';
 import 'theme/app_theme.dart';
 import 'features/photos/photo_coordinator.dart';
 import 'features/analysis/analysis_coordinator.dart';
+import 'features/bundles/bundle_coordinator.dart';
+import 'features/bundles/bundle_repository.dart';
 
 class ChaenggyeotshotApp extends StatelessWidget {
   const ChaenggyeotshotApp({
@@ -57,6 +59,7 @@ class _AuthGateState extends State<AuthGate> {
   String? _ownerId;
   int _sessionGeneration = 0;
   AnalysisCoordinator? _analysis;
+  BundleCoordinator? _bundles;
   late final Stream<AuthUser?> _session = widget.auth.authStateChanges().map((
     user,
   ) {
@@ -65,14 +68,33 @@ class _AuthGateState extends State<AuthGate> {
       _ownerId = user?.id;
       ++_sessionGeneration;
       // Invalidate on the auth event, before StreamBuilder can coalesce frames.
+      _bundles?.dispose();
       _analysis?.dispose();
       _analysis = user == null ? null : widget.createAnalysis?.call(user.id);
+      final generation = _sessionGeneration;
+      _bundles =
+          user != null &&
+              widget.photos != null &&
+              widget.repository is BundleRepository
+          ? BundleCoordinator(
+              ownerId: user.id,
+              repository: widget.repository as BundleRepository,
+              photos: widget.photos!,
+              legacy: _analysis,
+              gateway: _analysis == null
+                  ? null
+                  : bundleGateway(_analysis!.gateway),
+              isSessionCurrent: () =>
+                  mounted && generation == _sessionGeneration,
+            )
+          : null;
     }
     unawaited(widget.photos?.setOwner(user?.id));
     return user;
   });
   @override
   void dispose() {
+    _bundles?.dispose();
     _analysis?.dispose();
     super.dispose();
   }
@@ -93,7 +115,10 @@ class _AuthGateState extends State<AuthGate> {
       final analysis = _analysis;
       final sessionGeneration = _sessionGeneration;
       return user == null
-          ? AuthPage(auth: widget.auth)
+          ? AuthPage(
+              key: ValueKey(('auth', sessionGeneration)),
+              auth: widget.auth,
+            )
           : TripWorkspace(
               key: ValueKey((user.id, _sessionGeneration)),
               user: user,
@@ -102,6 +127,7 @@ class _AuthGateState extends State<AuthGate> {
               auth: widget.auth,
               repository: widget.repository,
               photos: widget.photos,
+              bundles: _bundles,
               createAnalysis: analysis == null ? null : (_) => analysis,
             );
     },

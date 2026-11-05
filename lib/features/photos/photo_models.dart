@@ -1,4 +1,5 @@
 import '../trips/trip_models.dart';
+import '../storage/storage_failure.dart';
 
 enum PhotoSource { camera, gallery }
 
@@ -59,6 +60,7 @@ class StagePhoto {
 }
 
 class PhotoFailure implements Exception {
-  const PhotoFailure(this.message);
+  const PhotoFailure(this.message, {this.storageFailure});
   final String message;
+  final StorageFailure? storageFailure;
 }

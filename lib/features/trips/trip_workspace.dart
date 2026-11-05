@@ -12,6 +12,12 @@ import '../photos/photo_widgets.dart';
 import '../analysis/analysis_coordinator.dart';
 import '../analysis/analysis_models.dart';
 import '../analysis/analysis_widgets.dart';
+import '../bundles/bundle_coordinator.dart';
+import '../bundles/bundle_models.dart';
+import '../bundles/bundle_widgets.dart';
+import '../open_items/open_widgets.dart';
+import '../open_items/open_models.dart';
+import '../storage/storage_widgets.dart';
 
 import 'package:flutter/material.dart';
 
@@ -27,6 +33,12 @@ import 'return_review_dialog.dart';
 import 'return_review_models.dart';
 import 'checklist_widgets.dart';
 
+Future<void> _resumeForSession(TripController session) async {
+  session.ensureActive();
+  await checkAndResumeStorage(session.repository);
+  session.ensureActive();
+}
+
 class TripWorkspace extends StatefulWidget {
   const TripWorkspace({
     super.key,
@@ -34,6 +46,7 @@ class TripWorkspace extends StatefulWidget {
     required this.auth,
     required this.repository,
     this.photos,
+    this.bundles,
     this.createAnalysis,
     this.isSessionCurrent,
   });
@@ -42,6 +55,7 @@ class TripWorkspace extends StatefulWidget {
   final AuthGateway auth;
   final TripRepository repository;
   final PhotoCoordinator? photos;
+  final BundleCoordinator? bundles;
   final AnalysisCoordinator Function(String ownerId)? createAnalysis;
   @override
   State<TripWorkspace> createState() => _TripWorkspaceState();
@@ -65,6 +79,7 @@ class _TripWorkspaceState extends State<TripWorkspace> {
     onTripDeleted: widget.photos?.cleanUnused,
   )..load();
   String? _offeredRecovery;
+  String? _offeredBundleRecovery;
   @override
   void initState() {
     super.initState();
@@ -76,6 +91,31 @@ class _TripWorkspaceState extends State<TripWorkspace> {
 
   void _photoChanged() {
     final photos = widget.photos;
+    final recovery = photos?.bundleRecovery;
+    final bundles = widget.bundles;
+    if (recovery != null &&
+        bundles != null &&
+        recovery.ownerId == widget.user.id &&
+        _offeredBundleRecovery != recovery.editKey) {
+      _offeredBundleRecovery = recovery.editKey;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted ||
+            !_controller.active ||
+            widget.isSessionCurrent?.call() == false) {
+          return;
+        }
+        final navigatorContext = _navigator.currentState?.context;
+        if (navigatorContext != null) {
+          await showBundleEditor(
+            navigatorContext,
+            bundles,
+            recovery.tripId,
+            recovery.stage,
+            recovered: recovery,
+          );
+        }
+      });
+    }
     final pending = photos?.request;
     if (photos == null ||
         pending == null ||
@@ -120,6 +160,7 @@ class _TripWorkspaceState extends State<TripWorkspace> {
   void dispose() {
     widget.photos?.removeListener(_photoChanged);
     _analysis?.dispose();
+    widget.bundles?.dispose();
     _evidence?.dispose();
     _controller.dispose();
     super.dispose();
@@ -138,6 +179,7 @@ class _TripWorkspaceState extends State<TripWorkspace> {
           email: widget.user.email,
           photos: widget.photos,
           analysis: _analysis,
+          bundles: widget.bundles,
           routes: _routes,
           evidence: _evidence,
         ),
@@ -153,6 +195,7 @@ class _TripsPage extends StatefulWidget {
     required this.email,
     this.photos,
     this.analysis,
+    this.bundles,
     this.routes,
     this.evidence,
   });
@@ -161,6 +204,7 @@ class _TripsPage extends StatefulWidget {
   final String email;
   final PhotoCoordinator? photos;
   final AnalysisCoordinator? analysis;
+  final BundleCoordinator? bundles;
   final RouteObserver<PageRoute<dynamic>>? routes;
   final RecordEvidenceCoordinator? evidence;
   @override
@@ -191,6 +235,11 @@ class _TripsPageState extends State<_TripsPage> {
     barrierDismissible: false,
     builder: (_) => RegistrationDialog(
       item: false,
+      onResumeStorage: () => _resumeForSession(widget.controller),
+      onCheckSavedList: () async {
+        await _resumeForSession(widget.controller);
+        return widget.controller.listRegistrationEntries();
+      },
       onSave: (name, quantity, memo) async {
         await widget.controller.createTrip(name);
       },
@@ -203,6 +252,7 @@ class _TripsPageState extends State<_TripsPage> {
     builder: (_) => RegistrationDialog(
       item: false,
       editing: true,
+      onResumeStorage: () => _resumeForSession(widget.controller),
       initialName: trip.name,
       onSave: (name, quantity, memo) async {
         await widget.controller.renameTrip(trip.id, name);
@@ -222,7 +272,10 @@ class _TripsPageState extends State<_TripsPage> {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: widget.controller,
+    animation: Listenable.merge([
+      widget.controller,
+      ?repositoryStorageListenable(widget.controller.repository),
+    ]),
     builder: (context, _) {
       final controller = widget.controller;
       return PopScope(
@@ -256,6 +309,11 @@ class _TripsPageState extends State<_TripsPage> {
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              RepositoryStorageBanner(
+                repository: controller.repository,
+                isSessionCurrent: () => controller.active,
+                onResumed: controller.load,
+              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
                 child: Text(widget.email),
@@ -292,12 +350,30 @@ class _TripsPageState extends State<_TripsPage> {
                             child: ListTile(
                               leading: const Icon(Icons.luggage_outlined),
                               title: Text(trip.name),
-                              subtitle: Text(
-                                '준비물 ${trip.itemCount}항목 · 출발 ${trip.completedCount}/${trip.departureItemCount} 완료 · 복귀 ${trip.returnCompletedCount}/${trip.returnItemCount} 완료',
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('준비물 ${trip.itemCount}항목'),
+                                  Wrap(
+                                    spacing: 12,
+                                    runSpacing: 4,
+                                    children: [
+                                      Text(
+                                        '출발 ${trip.completedCount}/${trip.departureItemCount} 완료',
+                                      ),
+                                      Text(
+                                        '복귀 ${trip.returnCompletedCount}/${trip.returnItemCount} 완료',
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                               trailing: PopupMenuButton<String>(
                                 key: Key('trip-menu-${trip.id}'),
-                                enabled: !controller.mutating,
+                                tooltip: '${trip.name} 여행 메뉴',
+                                enabled:
+                                    !controller.mutating &&
+                                    storageCanWrite(controller.repository),
                                 onSelected: (value) {
                                   if (value == 'edit') {
                                     _edit(trip);
@@ -326,6 +402,7 @@ class _TripsPageState extends State<_TripsPage> {
                                             trip: trip,
                                             photos: widget.photos,
                                             analysis: widget.analysis,
+                                            bundles: widget.bundles,
                                             routes: widget.routes,
                                             evidence: widget.evidence,
                                           ),
@@ -342,7 +419,8 @@ class _TripsPageState extends State<_TripsPage> {
           ),
           floatingActionButton: FloatingActionButton.extended(
             onPressed:
-                controller.mutating ||
+                !storageCanWrite(controller.repository) ||
+                    controller.mutating ||
                     controller.loading ||
                     controller.error != null
                 ? null
@@ -365,6 +443,7 @@ class _TripDetail extends StatefulWidget {
     required this.trip,
     this.photos,
     this.analysis,
+    this.bundles,
     this.routes,
     this.evidence,
   });
@@ -372,6 +451,7 @@ class _TripDetail extends StatefulWidget {
   final Trip trip;
   final PhotoCoordinator? photos;
   final AnalysisCoordinator? analysis;
+  final BundleCoordinator? bundles;
   final RouteObserver<PageRoute<dynamic>>? routes;
   final RecordEvidenceCoordinator? evidence;
   @override
@@ -382,6 +462,37 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
   int _reviewGeneration = 0;
   ChecklistStage _observedStage = ChecklistStage.departure;
   bool _openingReview = false;
+  final _photoToolsKey = GlobalKey(debugLabel: 'trip-photo-tools');
+  final _checklistScroll = ScrollController();
+
+  Future<void> _showPhotoTools() async {
+    for (
+      var attempt = 0;
+      _photoToolsKey.currentContext == null && attempt < 3;
+      attempt++
+    ) {
+      if (!_checklistScroll.hasClients) return;
+      _checklistScroll.jumpTo(_checklistScroll.position.maxScrollExtent);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    final target = _photoToolsKey.currentContext;
+    if (!mounted || target == null || !target.mounted) return;
+    await Scrollable.ensureVisible(
+      target,
+      alignment: 0,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 250),
+    );
+    if (!mounted) return;
+    // A lazy list may refine its extent as the destination is revealed.
+    final settledTarget = _photoToolsKey.currentContext;
+    if (settledTarget != null && settledTarget.mounted) {
+      await Scrollable.ensureVisible(settledTarget, alignment: 0);
+    }
+  }
+
   late final _detail = TripDetailController(
     session: widget.controller,
     trip: widget.trip,
@@ -391,6 +502,8 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
     widget.controller,
     if (widget.photos != null) widget.photos!,
     if (widget.analysis != null) widget.analysis!,
+    if (widget.bundles != null) widget.bundles!,
+    ?repositoryStorageListenable(widget.controller.repository),
   ]);
   @override
   void initState() {
@@ -403,12 +516,15 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
 
   void _analysisChanged() {
     if (_observedStage != _detail.stage) {
+      unawaited(widget.bundles?.cancelForTrip(widget.trip.id));
+      unawaited(widget.analysis?.cancelForTrip(widget.trip.id));
       _observedStage = _detail.stage;
       ++_reviewGeneration;
       _detail.invalidateReturnReviews();
     }
     if (_detail.hasLoaded && !_detail.deleted) {
       unawaited(widget.analysis?.refreshTrip(widget.trip.id));
+      unawaited(widget.bundles?.refreshTrip(widget.trip.id));
     }
   }
 
@@ -424,6 +540,7 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
     ++_reviewGeneration;
     _detail.invalidateReturnReviews();
     unawaited(widget.analysis?.cancelForTrip(widget.trip.id));
+    unawaited(widget.bundles?.cancelForTrip(widget.trip.id));
   }
 
   @override
@@ -434,7 +551,9 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
     _detail.removeListener(_analysisChanged);
     widget.photos?.removeListener(_analysisChanged);
     unawaited(widget.analysis?.cancelForTrip(widget.trip.id, notify: false));
+    unawaited(widget.bundles?.cancelForTrip(widget.trip.id, notify: false));
     _detail.dispose();
+    _checklistScroll.dispose();
     super.dispose();
   }
 
@@ -446,6 +565,7 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
       item: false,
       editing: true,
       initialName: _detail.trip.name,
+      onResumeStorage: () => _resumeForSession(widget.controller),
       onSave: (name, quantity, memo) => _detail.rename(name),
     ),
   );
@@ -474,6 +594,7 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
       initialName: item.name,
       initialQuantity: item.quantity,
       initialMemo: item.memo,
+      onResumeStorage: () => _resumeForSession(widget.controller),
       onSave: (name, quantity, memo) =>
           _detail.updateItem(item.id, name, quantity, memo),
     ),
@@ -495,6 +616,11 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
     builder: (_) => RegistrationDialog(
       item: true,
       returnOnly: _detail.returning,
+      onResumeStorage: () => _resumeForSession(widget.controller),
+      onCheckSavedList: () async {
+        await _resumeForSession(widget.controller);
+        return _detail.listRegistrationEntries();
+      },
       onSave: _detail.addItem,
     ),
   );
@@ -505,6 +631,7 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
     barrierDismissible: false,
     builder: (_) => ReturnTargetsDialog(
       controller: _detail,
+      onResumeStorage: () => _resumeForSession(widget.controller),
       onEdit: _editItem,
       onDelete: _deleteItem,
     ),
@@ -522,10 +649,20 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
       current.photoId == expected.photoId &&
       current.latestRequestId == expected.latestRequestId &&
       current.latestState == AnalysisRunState.succeeded;
+  bool _sameBundle(
+    BundleAnalysisOverview expected,
+    BundleAnalysisOverview? current,
+  ) =>
+      current != null &&
+      current.set.contextKey == expected.set.contextKey &&
+      current.latestRequestId == expected.latestRequestId &&
+      current.latestState == AnalysisRunState.succeeded;
 
   Future<void> _openReturnReview({
     int? generation,
     AnalysisOverview? expectedAnalysis,
+    BundleAnalysisOverview? expectedBundle,
+    OpenOverview? expectedOpen,
   }) async {
     final selectedGeneration = generation ?? _reviewGeneration;
     if (_openingReview ||
@@ -533,12 +670,36 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
+    bool sameOpen(OpenOverview? value) =>
+        value != null &&
+        expectedOpen != null &&
+        value.set.contextKey == expectedOpen.set.contextKey &&
+        value.latestRequestId == expectedOpen.latestRequestId &&
+        value.latestState == AnalysisRunState.succeeded;
     bool expectedCurrent() =>
-        expectedAnalysis == null ||
-        _sameAnalysis(
-          expectedAnalysis,
-          widget.analysis?.overview(widget.trip.id, ChecklistStage.returning),
-        );
+        (expectedOpen == null ||
+            sameOpen(
+              widget.bundles?.openOverview(
+                widget.trip.id,
+                ChecklistStage.returning,
+              ),
+            )) &&
+        (expectedBundle == null ||
+            _sameBundle(
+              expectedBundle,
+              widget.bundles?.overview(
+                widget.trip.id,
+                ChecklistStage.returning,
+              ),
+            )) &&
+        (expectedAnalysis == null ||
+            _sameAnalysis(
+              expectedAnalysis,
+              widget.analysis?.overview(
+                widget.trip.id,
+                ChecklistStage.returning,
+              ),
+            ));
     if (!expectedCurrent()) return;
     _openingReview = true;
     try {
@@ -553,6 +714,11 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
           !_sameAnalysis(expectedAnalysis, review.analysis)) {
         return;
       }
+      if (expectedBundle != null &&
+          !_sameBundle(expectedBundle, review.bundleAnalysis)) {
+        return;
+      }
+      if (expectedOpen != null && !sameOpen(review.openAnalysis)) return;
       await showDialog<bool>(
         context: context,
         useRootNavigator: false,
@@ -560,6 +726,10 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
         builder: (_) => ReturnReviewDialog(
           review: review,
           onApply: (review, choices) async {
+            if (!_reviewCurrent(selectedGeneration)) {
+              throw const ReturnReviewStaleException();
+            }
+            await _resumeForSession(widget.controller);
             if (!_reviewCurrent(selectedGeneration)) {
               throw const ReturnReviewStaleException();
             }
@@ -624,8 +794,19 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
     builder: (context, _) {
       final busy = widget.controller.mutating || (widget.photos?.busy ?? false);
       final canWrite =
-          !busy && _detail.hasLoaded && !_detail.loading && !_detail.deleted;
+          !busy &&
+          _detail.hasLoaded &&
+          !_detail.loading &&
+          !_detail.deleted &&
+          storageCanWrite(widget.controller.repository);
       final visible = _detail.visibleItems;
+      final openMode = widget.bundles?.openEnabled == true;
+      final bundleMode =
+          widget.bundles
+              ?.overview(widget.trip.id, _detail.stage)
+              ?.set
+              .isLegacy ==
+          false;
       final reviewGeneration = _reviewGeneration;
       return PopScope(
         canPop: !busy,
@@ -638,6 +819,11 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
             ),
             title: Text(_detail.trip.name),
             actions: [
+              RepositoryStorageAction(
+                repository: widget.controller.repository,
+                isSessionCurrent: () => widget.controller.active,
+                onResumed: () => _detail.load(),
+              ),
               IconButton(
                 key: const Key('trip-records'),
                 tooltip: '이 여행 기록',
@@ -656,6 +842,7 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
               ),
               PopupMenuButton<String>(
                 key: const Key('detail-menu'),
+                tooltip: '여행 수정·삭제',
                 enabled: canWrite,
                 onSelected: (value) {
                   if (value == 'edit') {
@@ -682,10 +869,18 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
               : SafeArea(
                   bottom: false,
                   child: CustomScrollView(
+                    controller: _checklistScroll,
                     key: ValueKey(
                       'checklist-${_detail.trip.id}-${_detail.stage.name}',
                     ),
                     slivers: [
+                      SliverToBoxAdapter(
+                        child: RepositoryStorageBanner(
+                          repository: widget.controller.repository,
+                          isSessionCurrent: () => widget.controller.active,
+                          onResumed: () => _detail.load(),
+                        ),
+                      ),
                       SliverPadding(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                         sliver: SliverToBoxAdapter(
@@ -704,6 +899,23 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
                                 progress: _detail.progress,
                               ),
                               const SizedBox(height: 12),
+                              if (!_detail.returning &&
+                                  widget.photos != null) ...[
+                                OutlinedButton.icon(
+                                  key: const Key('departure-photo-shortcut'),
+                                  onPressed: canWrite ? _showPhotoTools : null,
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                  ),
+                                  label: const Text('사진으로 목록 만들기'),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '사진을 추가한 뒤 준비물을 찾고, 이름·수량을 확인해요.',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                const SizedBox(height: 8),
+                              ],
                               Wrap(
                                 spacing: 8,
                                 runSpacing: 4,
@@ -775,6 +987,8 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
                               _detail.targetItems.isEmpty
                                   ? (_detail.returning
                                         ? '복귀 대상 준비물이 없어요'
+                                        : widget.photos != null
+                                        ? '무엇을 챙겨갈까요?\n사진으로 목록을 만들거나 준비물을 직접 추가해보세요.'
                                         : '무엇을 챙겨갈까요?\n준비물 이름과 수량을 등록해주세요.')
                                   : '미완료 준비물이 없어요.\n전체 목록에서 체크를 해제할 수 있어요.',
                               textAlign: TextAlign.center,
@@ -808,20 +1022,57 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
                                     onDelete: canWrite
                                         ? () => _deleteItem(item)
                                         : null,
+                                    analysisKindLabel: openMode
+                                        ? '사진 대조 정보'
+                                        : '사진 분석 종류',
                                     onAnalysisKind:
                                         canWrite &&
                                             widget.analysis != null &&
-                                            !widget.analysis!.writing
-                                        ? () => showAnalysisKindDialog(
-                                            context,
-                                            widget.analysis!,
-                                            widget.trip.id,
-                                            item,
-                                            _detail.stage,
-                                          )
+                                            !widget.analysis!.writing &&
+                                            !(widget.bundles?.busy ?? false) &&
+                                            !(widget
+                                                    .bundles
+                                                    ?.hasUnsavedResult ??
+                                                false)
+                                        ? () async {
+                                            if (openMode) {
+                                              await showOpenProfileDialog(
+                                                context,
+                                                widget.bundles!,
+                                                widget.trip.id,
+                                                item,
+                                                _detail.stage,
+                                              );
+                                            } else {
+                                              await showAnalysisKindDialog(
+                                                context,
+                                                widget.analysis!,
+                                                widget.trip.id,
+                                                item,
+                                                _detail.stage,
+                                              );
+                                            }
+                                            await widget.bundles?.refreshTrip(
+                                              widget.trip.id,
+                                            );
+                                          }
                                         : null,
                                   ),
-                                  if (widget.analysis != null)
+                                  if (openMode)
+                                    OpenResultRow(
+                                      coordinator: widget.bundles!,
+                                      tripId: widget.trip.id,
+                                      stage: _detail.stage,
+                                      item: item,
+                                    )
+                                  else if (bundleMode)
+                                    BundleResultRow(
+                                      coordinator: widget.bundles!,
+                                      tripId: widget.trip.id,
+                                      stage: _detail.stage,
+                                      item: item,
+                                    )
+                                  else if (widget.analysis != null)
                                     AnalysisResultRow(
                                       analysis: widget.analysis!,
                                       tripId: widget.trip.id,
@@ -834,11 +1085,27 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
                             },
                           ),
                         ),
-                      if (widget.photos != null)
+                      if (widget.bundles != null)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                          sliver: SliverToBoxAdapter(
+                            child: BundlePhotoSection(
+                              key: _photoToolsKey,
+                              coordinator: widget.bundles!,
+                              tripId: widget.trip.id,
+                              stage: _detail.stage,
+                              enabled: canWrite,
+                            ),
+                          ),
+                        ),
+                      if (widget.photos != null && !bundleMode)
                         SliverPadding(
                           padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
                           sliver: SliverToBoxAdapter(
                             child: PhotoSection(
+                              key: widget.bundles == null
+                                  ? _photoToolsKey
+                                  : null,
                               photos: widget.photos!,
                               session: widget.controller,
                               trip: _detail.trip,
@@ -849,7 +1116,56 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
                         )
                       else
                         const SliverToBoxAdapter(child: SizedBox(height: 24)),
-                      if (widget.analysis != null)
+                      if (openMode)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                          sliver: SliverToBoxAdapter(
+                            child: OpenAnalysisSection(
+                              coordinator: widget.bundles!,
+                              tripId: widget.trip.id,
+                              stage: _detail.stage,
+                              items: _detail.targetItems,
+                              onAnalysisSaved: (overview) => _openReturnReview(
+                                generation: reviewGeneration,
+                                expectedOpen: overview,
+                              ),
+                              onItemsAdded: () async {
+                                if (!mounted || !widget.controller.active) {
+                                  return;
+                                }
+                                await widget.controller.load();
+                                if (mounted && widget.controller.active) {
+                                  await _detail.load();
+                                }
+                              },
+                            ),
+                          ),
+                        )
+                      else if (bundleMode)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                          sliver: SliverToBoxAdapter(
+                            child: BundleAnalysisSection(
+                              coordinator: widget.bundles!,
+                              tripId: widget.trip.id,
+                              stage: _detail.stage,
+                              onAnalysisSaved: (overview) => _openReturnReview(
+                                generation: reviewGeneration,
+                                expectedBundle: overview,
+                              ),
+                              onItemsAdded: () async {
+                                if (!mounted || !widget.controller.active) {
+                                  return;
+                                }
+                                await widget.controller.load();
+                                if (mounted && widget.controller.active) {
+                                  await _detail.load();
+                                }
+                              },
+                            ),
+                          ),
+                        )
+                      else if (widget.analysis != null)
                         SliverPadding(
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                           sliver: SliverToBoxAdapter(

@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../storage/storage_failure.dart';
 import '../trips/trip_controller.dart';
 import '../trips/trip_models.dart';
 import '../trips/trip_repository.dart';
@@ -28,6 +29,9 @@ class RecordSaveAttempt {
   final RecordEvidenceCoordinator? evidence;
   RecordEvidenceDraft? draft;
   String? _photoToken;
+  final _bundlePhotoTokens = <int, String>{};
+  Set<int> _failedPositions = {};
+  Set<int> get failedPhotoPositions => Set.unmodifiable(_failedPositions);
   bool _disposed = false;
   int _generation = 0;
   bool get _active =>
@@ -99,17 +103,44 @@ class RecordSaveAttempt {
       if (draft == null) await prepare();
       _ensureCurrent(generation);
       final prepared = draft!;
+      final bundle = prepared.evidence.bundle;
+      final omitted = omitPhoto ? Set<int>.from(_failedPositions) : <int>{};
+      if (bundle != null) {
+        if (omitPhoto && omitted.isEmpty && bundle.photos.isNotEmpty) {
+          throw const RegistrationException('제외할 문제 사진을 먼저 확인해주세요.');
+        }
+        for (var position = 0; position < bundle.photos.length; position++) {
+          if (omitted.contains(position) ||
+              _bundlePhotoTokens.containsKey(position)) {
+            continue;
+          }
+          final token = newPhotoToken();
+          _bundlePhotoTokens[position] = token;
+          service.files.protect(token);
+        }
+      }
       if (!omitPhoto && prepared.photo != null && _photoToken == null) {
         _photoToken = newPhotoToken();
         service.files.protect(_photoToken!);
       }
-      final result = await service.save(
-        prepared,
-        requestKey,
-        photoToken: _photoToken,
-        omitPhoto: omitPhoto,
-        isCurrent: () => _active && generation == _generation,
-      );
+      late final InspectionRecordDetail result;
+      try {
+        result = await service.save(
+          prepared,
+          requestKey,
+          photoToken: _photoToken,
+          omitPhoto: omitPhoto,
+          photoTokens: {
+            for (final entry in _bundlePhotoTokens.entries)
+              if (!omitted.contains(entry.key)) entry.key: entry.value,
+          },
+          omittedPositions: omitted,
+          isCurrent: () => _active && generation == _generation,
+        );
+      } on RecordBundleCopyFailure catch (failure) {
+        _failedPositions = {...omitted, ...failure.failedPositions};
+        rethrow;
+      }
       _ensureCurrent(generation);
       _releasePhoto();
       unawaited(service.cleanup());
@@ -119,6 +150,11 @@ class RecordSaveAttempt {
   );
 
   void _releasePhoto() {
+    for (final token in _bundlePhotoTokens.values) {
+      evidence?.files.release(token);
+    }
+    _bundlePhotoTokens.clear();
+    _failedPositions = {};
     final token = _photoToken;
     _photoToken = null;
     if (token != null) evidence?.files.release(token);
@@ -144,6 +180,8 @@ class RecordController extends ChangeNotifier {
   List<InspectionRecordSummary> records = [];
   RecordCursor? nextCursor;
   bool loading = false, loadingMore = false;
+  bool hasLoaded = false;
+  bool get showingLastConfirmed => error != null && hasLoaded;
   String? error;
   bool _disposed = false;
   int _generation = 0;
@@ -153,6 +191,7 @@ class RecordController extends ChangeNotifier {
     if (!_active || session.mutating || stage == selected) return;
     stage = selected;
     records = [];
+    hasLoaded = false;
     nextCursor = null;
     await load();
   }
@@ -183,9 +222,11 @@ class RecordController extends ChangeNotifier {
         more ? [...records, ...page.records] : page.records,
       );
       nextCursor = page.nextCursor;
-    } catch (_) {
+      hasLoaded = true;
+    } catch (failure) {
       if (_active && generation == _generation) {
-        error = '기록을 불러오지 못했어요. 다시 시도해주세요.';
+        error =
+            '${StorageFailure.classify(failure).message}${hasLoaded ? ' 마지막 확인 상태예요.' : ' 기록 목록을 확인하지 못했어요.'}';
       }
     } finally {
       if (_active && generation == _generation) {
@@ -272,9 +313,10 @@ class RecordDetailController extends ChangeNotifier {
       );
       if (!_active || generation != _generation || deleted) return;
       record = result;
-    } catch (_) {
+    } catch (failure) {
       if (_active && generation == _generation) {
-        error = '기록을 불러오지 못했어요. 다시 시도해주세요.';
+        error =
+            '${StorageFailure.classify(failure).message}${record != null ? ' 마지막 확인 상태예요.' : ' 기록을 확인하지 못했어요.'}';
       }
     } finally {
       if (_active && generation == _generation) {

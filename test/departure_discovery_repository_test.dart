@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:chaenggyeotshot/features/analysis/analysis_models.dart';
@@ -54,7 +56,7 @@ void main() {
   test(
     'v7 migration is add only and preserves old rows ddl and sequence',
     () async {
-      expect(await db.getVersion(), 8);
+      expect(await db.getVersion(), 10);
       expect(await db.query('departure_discovery_batches'), isEmpty);
       expect(await db.query('departure_discovery_kinds'), isEmpty);
       expect((await repo.listItems('alice', 41)).length, 3);
@@ -137,8 +139,18 @@ void main() {
         towel,
         const DiscoveryChoice(kind: AnalysisKind.waterBottle, name: '물병'),
       ], isCurrent: () => true),
-      throwsA(isA<DatabaseException>()),
+      throwsA(
+        isA<StorageFailure>().having(
+          (e) => e.cause,
+          'safe cause',
+          StorageFailureCause.resultUnknown,
+        ),
+      ),
     );
+    expect(repo.storageHealth.isPaused, isTrue);
+    await db.execute('DROP TRIGGER fail_discovery');
+    await repo.recheckStorage();
+    await repo.resumeStorage();
     expect((await repo.listItems('alice', 41)).length, 3);
     expect(
       (await repo.getDiscoveryReview('alice', 41))!.batch.state,

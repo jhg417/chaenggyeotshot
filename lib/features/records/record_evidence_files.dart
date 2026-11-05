@@ -35,6 +35,7 @@ class RecordEvidenceFiles {
   Future<T> run<T>(Future<T> Function() action) => _state.run(action);
 
   Future<void> copy(StagePhoto photo, String token) async {
+    source.storageHealth?.ensureAvailable();
     protect(token);
     try {
       final destination = _asCopy(photo, token);
@@ -71,9 +72,36 @@ class RecordEvidenceFiles {
 
   /// Load references while holding the same gate as record commit/deletion.
   /// A failed query is deliberately propagated before any deletion occurs.
-  Future<void> cleanupReferenced(Future<Set<String>> Function() load) => run(
-    () async => _copies.cleanup({...await load(), ..._state.active.keys}),
-  );
+  Future<void> cleanupReferenced(Future<Set<String>> Function() load) =>
+      run(() async {
+        if (!(source.storageHealth?.canCleanup ?? true)) return;
+        final referenced = await load();
+        if (!(source.storageHealth?.canCleanup ?? true)) return;
+        // An unknown commit can now be safely reconciled against all UID refs.
+        for (final tokens in _state.uncertain.values) {
+          for (final token in tokens) {
+            release(token);
+          }
+        }
+        _state.uncertain.clear();
+        await _copies.cleanup({...referenced, ..._state.active.keys});
+      });
+
+  void retainUncertain(String requestKey, Iterable<String> tokens) {
+    final held = _state.uncertain.putIfAbsent(requestKey, () => <String>{});
+    for (final token in tokens) {
+      if (held.add(token)) protect(token);
+    }
+  }
+
+  void resolveUncertain(String requestKey) {
+    final held = _state.uncertain.remove(requestKey);
+    if (held != null) {
+      for (final token in held) {
+        release(token);
+      }
+    }
+  }
 }
 
 StagePhoto _asCopy(StagePhoto source, String token) => StagePhoto(
@@ -94,6 +122,7 @@ bool _sameInfo(PhotoImageInfo a, PhotoImageInfo b) =>
 
 class _RecordFileState {
   final active = <String, int>{};
+  final uncertain = <String, Set<String>>{};
   Future<void> _tail = Future<void>.value();
   Future<T> run<T>(Future<T> Function() action) {
     final next = _tail.then((_) => action());

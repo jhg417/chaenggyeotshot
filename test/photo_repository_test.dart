@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:chaenggyeotshot/features/photos/photo_models.dart';
 import 'package:chaenggyeotshot/features/photos/photo_repository.dart';
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,7 +54,7 @@ void main() {
         databasePath: file,
       );
       db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 8);
+      expect(await db.getVersion(), 10);
       expect([
         await db.query('trips', orderBy: 'id'),
         await db.query('packing_items', orderBy: 'id'),
@@ -82,7 +83,7 @@ void main() {
         );
         try {
           final db = await databaseFactoryFfi.openDatabase(legacy);
-          expect(await db.getVersion(), 8);
+          expect(await db.getVersion(), 10);
           final after = await db.query('packing_items', orderBy: 'id');
           for (var i = 0; i < before.length; i++) {
             for (final field in before[i].entries) {
@@ -113,7 +114,13 @@ void main() {
           factory: databaseFactoryFfi,
           databasePath: file,
         ),
-        throwsA(isA<DatabaseException>()),
+        throwsA(
+          isA<StorageFailure>().having(
+            (failure) => failure.cause,
+            'cause',
+            StorageFailureCause.incompatibleData,
+          ),
+        ),
       );
       db = await databaseFactoryFfi.openDatabase(file);
       expect(await db.getVersion(), 4);
@@ -142,7 +149,7 @@ void main() {
         databasePath: file,
       );
       db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 8);
+      expect(await db.getVersion(), 10);
       expect(await fourTables(db), before);
       expect(await db.query('stage_photos'), isEmpty);
       expect(await db.query('pending_photo_request'), isEmpty);
@@ -170,7 +177,7 @@ void main() {
         databasePath: file,
       );
       db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 8);
+      expect(await db.getVersion(), 10);
       expect(await fourTables(db), before);
     },
     skip: savedSnapshot == null
@@ -412,14 +419,23 @@ void main() {
       );
       await expectLater(
         photos().commitPhoto(b, photo(b)),
-        throwsA(isA<DatabaseException>()),
+        throwsA(
+          isA<StorageFailure>().having(
+            (failure) => failure.cause,
+            'cause',
+            StorageFailureCause.resultUnknown,
+          ),
+        ),
       );
+      expect(repo!.storageHealth.isPaused, isTrue);
+      await db.execute('DROP TRIGGER fail_pending');
+      await repo!.recheckStorage();
+      await repo!.resumeStorage();
       expect(
         (await photos().getPhoto('alice', 41, ChecklistStage.departure))!.id,
         a.token,
       );
       expect((await photos().getPendingPhotoRequest())!.token, b.token);
-      await db.execute('DROP TRIGGER fail_pending');
       await photos().commitPhoto(b, photo(b));
       await photos().cancelPhotoRequest('alice', b.token);
       expect(

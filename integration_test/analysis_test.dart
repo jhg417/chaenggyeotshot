@@ -22,6 +22,9 @@ import '../test/support/analysis_fixture.dart';
 
 class _Auth implements AuthGateway {
   @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
+  @override
   Stream<AuthUser?> authStateChanges() =>
       Stream.value(const AuthUser(id: 'alice', email: 'analysis@example.test'));
   @override
@@ -87,7 +90,7 @@ void main() {
       await db.close();
       var repo = await SqliteTripRepository.open(databasePath: dbFile);
       db = await openDatabase(dbFile);
-      expect(await db.getVersion(), 8);
+      expect(await db.getVersion(), 10);
       expect(await originalValues(db), before);
       await repo.setAnalysisKind('alice', 41, 81, AnalysisKind.toothbrush);
       await repo.setAnalysisKind('alice', 41, 82, AnalysisKind.toothbrush);

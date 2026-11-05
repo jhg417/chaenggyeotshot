@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'package:chaenggyeotshot/features/analysis/analysis_coordinator.dart';
 import 'package:chaenggyeotshot/features/analysis/analysis_gateway.dart';
 import 'package:chaenggyeotshot/features/analysis/analysis_image.dart';
@@ -208,11 +210,24 @@ void main() {
       response.complete(seen);
       expect(await work, isFalse);
       expect(coordinator.canRetrySave(41, ChecklistStage.departure), isTrue);
+      expect(repo.storageHealth.isPaused, isTrue);
+      await expectLater(
+        repo.getAnalysis('alice', 41, ChecklistStage.departure),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect(
+        (await db.query('ai_analysis_items'))
+            .every((row) => row['original_verdict'] == null),
+        isTrue,
+      );
+      await db.execute('DROP TRIGGER fail_result');
+      await repo.recheckStorage();
+      expect(repo.storageHealth.isPaused, isTrue);
+      await repo.resumeStorage();
       expect(
         (await repo.getAnalysis('alice', 41, ChecklistStage.departure)).results,
         isEmpty,
       );
-      await db.execute('DROP TRIGGER fail_result');
       expect(await coordinator.retrySave(), isTrue);
       expect(gateway.requests.length, 1);
       expect(

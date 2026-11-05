@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,6 +17,9 @@ import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
 class _Auth implements AuthGateway {
+  @override
+  Future<void> sendPasswordResetEmail(String email) async {}
+
   @override
   Stream<AuthUser?> authStateChanges() =>
       Stream.value(const AuthUser(id: 'u', email: 'test@example.com'));
@@ -51,6 +55,34 @@ Future<void> _until(WidgetTester tester, bool Function() condition) async {
   fail(
     'Photo UI did not reach expected state: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).join(" / ")}',
   );
+}
+
+// A confirmed-photo refresh can still own the storage queue when the preview
+// route closes. Progress both schedulers while inspecting the saved state.
+Future<T?> _pumpOperation<T>(
+  WidgetTester tester,
+  Future<T> Function() action,
+) async {
+  T? value;
+  Object? failure;
+  StackTrace? stack;
+  var done = false;
+  unawaited(
+    action().then(
+      (result) {
+        value = result;
+        done = true;
+      },
+      onError: (Object error, StackTrace trace) {
+        failure = error;
+        stack = trace;
+        done = true;
+      },
+    ),
+  );
+  await _until(tester, () => done);
+  if (failure != null) Error.throwWithStackTrace(failure!, stack!);
+  return value;
 }
 
 void main() {
@@ -101,6 +133,21 @@ void main() {
       await tester.tap(find.text('여행').first);
       await _until(
         tester,
+        () => find.byType(CustomScrollView).evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('photo-add')),
+        150,
+        scrollable: find
+            .descendant(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await _until(
+        tester,
         () => find.byKey(const Key('photo-add')).evaluate().isNotEmpty,
       );
       Future<void> pick() async {
@@ -126,7 +173,8 @@ void main() {
 
       await pick();
       expect(
-        await tester.runAsync(
+        await _pumpOperation(
+          tester,
           () => repo.getPhoto('u', trip.id, ChecklistStage.departure),
         ),
         isNull,
@@ -137,7 +185,8 @@ void main() {
         () => find.byType(PhotoPreviewPage).evaluate().isEmpty,
       );
       expect(
-        await tester.runAsync(
+        await _pumpOperation(
+          tester,
           () => repo.getPhoto('u', trip.id, ChecklistStage.departure),
         ),
         isNull,
@@ -149,15 +198,17 @@ void main() {
         () => find.byType(PhotoPreviewPage).evaluate().isEmpty,
       );
       expect(
-        await tester.runAsync(
+        await _pumpOperation(
+          tester,
           () => repo.getPhoto('u', trip.id, ChecklistStage.departure),
         ),
         isNotNull,
       );
       expect(
-        (await tester.runAsync(() => repo.listItems('u', trip.id)))!
-            .single
-            .departureChecked,
+        (await _pumpOperation(
+          tester,
+          () => repo.listItems('u', trip.id),
+        ))!.single.departureChecked,
         isTrue,
       );
       await tester.pumpWidget(const SizedBox.shrink());

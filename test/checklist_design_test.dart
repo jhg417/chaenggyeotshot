@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'package:chaenggyeotshot/app.dart';
 import 'package:chaenggyeotshot/features/auth/auth_gateway.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
@@ -158,7 +160,12 @@ void main() {
     repo.pendingCheck!.complete();
     await t.pumpAndSettle();
     expect(t.widget<Checkbox>(check).value, isFalse);
-    expect(find.text('체크를 저장하지 못했어요. 다시 눌러주세요.'), findsOneWidget);
+    expect(
+      find.text(
+        '${const StorageFailure(StorageFailureCause.resultUnknown).message} 마지막 저장 확인한 체크를 표시해요.',
+      ),
+      findsOneWidget,
+    );
     repo.pendingCheck = null;
     repo.failCheck = false;
     await t.tap(find.text('수건'));

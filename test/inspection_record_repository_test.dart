@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
@@ -54,7 +56,7 @@ void main() {
     );
     expect(await original(), expected);
     final db = await databaseFactoryFfi.openDatabase(file);
-    expect(await db.getVersion(), 8);
+    expect(await db.getVersion(), 10);
     expect((await repo.listInspectionRecords('alice')).records, isEmpty);
     await repo.close();
     repo = await SqliteTripRepository.open(
@@ -202,12 +204,21 @@ void main() {
     );
     await expectLater(
       repo.saveInspectionRecord('alice', 41, ChecklistStage.departure, 'fail'),
-      throwsA(isA<DatabaseException>()),
+      throwsA(
+        isA<StorageFailure>().having(
+          (e) => e.cause,
+          'safe cause',
+          StorageFailureCause.resultUnknown,
+        ),
+      ),
     );
     expect(await db.query('inspection_records'), isEmpty);
     expect(await db.query('inspection_record_items'), isEmpty);
     expect(await original(), before);
+    expect(repo.storageHealth.isPaused, isTrue);
     await db.execute('DROP TRIGGER fail_item');
+    await repo.recheckStorage();
+    await repo.resumeStorage();
     final saved = await repo.saveInspectionRecord(
       'alice',
       41,
@@ -219,8 +230,18 @@ void main() {
     );
     await expectLater(
       repo.deleteInspectionRecord('alice', saved.summary.id),
-      throwsA(isA<DatabaseException>()),
+      throwsA(
+        isA<StorageFailure>().having(
+          (e) => e.cause,
+          'safe cause',
+          StorageFailureCause.resultUnknown,
+        ),
+      ),
     );
+    expect(repo.storageHealth.isPaused, isTrue);
+    await db.execute('DROP TRIGGER fail_parent');
+    await repo.recheckStorage();
+    await repo.resumeStorage();
     expect(
       (await repo.getInspectionRecord('alice', saved.summary.id)).items.length,
       3,
@@ -291,7 +312,13 @@ void main() {
         factory: databaseFactoryFfi,
         databasePath: broken,
       ),
-      throwsA(isA<DatabaseException>()),
+      throwsA(
+        isA<StorageFailure>().having(
+          (e) => e.cause,
+          'safe cause',
+          StorageFailureCause.incompatibleData,
+        ),
+      ),
     );
     db = await databaseFactoryFfi.openDatabase(broken);
     expect(await db.getVersion(), 3);

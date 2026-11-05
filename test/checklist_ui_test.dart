@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -180,7 +182,14 @@ void main() {
         repository.pendingCheck!.complete();
         await tester.pumpAndSettle();
         expect(tester.widget<Checkbox>(check()).value, !fail);
-        if (fail) expect(find.text('체크를 저장하지 못했어요. 다시 눌러주세요.'), findsOneWidget);
+        if (fail) {
+          expect(
+            find.text(
+              '${const StorageFailure(StorageFailureCause.resultUnknown).message} 마지막 저장 확인한 체크를 표시해요.',
+            ),
+            findsOneWidget,
+          );
+        }
         expect(
           (await database.listItems('alice', trip.id)).first.departureChecked,
           !fail,

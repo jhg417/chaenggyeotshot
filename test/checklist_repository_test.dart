@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
@@ -32,7 +34,7 @@ void main() {
 
   test('v1 migration preserves IDs values owners relationships and new writes start unchecked', () async {
     final db = await databaseFactoryFfi.openDatabase(file);
-    expect(await db.getVersion(), 8);
+    expect(await db.getVersion(), 10);
     final alice = (await repository.listTrips('alice')).single;
     expect(alice.id, 41);
     expect(alice.name, '기존 제주 여행');
@@ -131,8 +133,18 @@ void main() {
       );
       await expectLater(
         repository.deleteTrip('alice', 41),
-        throwsA(isA<DatabaseException>()),
+        throwsA(
+          isA<StorageFailure>().having(
+            (e) => e.cause,
+            'safe cause',
+            StorageFailureCause.resultUnknown,
+          ),
+        ),
       );
+      expect(repository.storageHealth.isPaused, isTrue);
+      await db.execute('DROP TRIGGER fail_delete');
+      await repository.recheckStorage();
+      await repository.resumeStorage();
       expect((await repository.listItems('alice', 41)).length, 2);
       expect((await repository.listTrips('alice')).single.id, 41);
     },
