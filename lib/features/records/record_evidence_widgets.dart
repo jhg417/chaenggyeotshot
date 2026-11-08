@@ -52,7 +52,7 @@ class RecordEvidencePanel extends StatelessWidget {
     if (!session.active) return const SizedBox.shrink();
     final stored = evidence;
     if (evidenceError) {
-      return const Text('기록 첨부를 읽을 수 없어요. 체크 기록은 아래에서 확인할 수 있어요.');
+      return const Text('기록 첨부를 읽을 수 없어요. 직접 체크 기록은 유지돼요.');
     }
     if (stored == null || stored.format == 0) {
       return const Text('기존 체크 기록 · 사진/AI 미포함');
@@ -61,18 +61,23 @@ class RecordEvidencePanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (coordinator != null &&
+            (stored.photoStatus == RecordPhotoStatus.saved ||
+                (stored.bundle?.savedCount ?? 0) > 0))
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text('사진을 누르면 크게 볼 수 있어요'),
+          ),
         if (stored.bundle != null) ...[
           Text(
-            '기록 사진 ${stored.bundle!.photos.length}장 중 ${stored.bundle!.savedCount}장 보관',
+            '기록 당시 사진 ${stored.bundle!.photos.length}장 중 ${stored.bundle!.savedCount}장 보관',
           ),
           for (final (position, p) in stored.bundle!.photos.indexed) ...[
             const SizedBox(height: 8),
             Text(
               '사진 ${position + 1}${p.status == RecordPhotoStatus.saved ? '' : ' · 파일 제외'}',
             ),
-            Text(
-              '앱 추가 시각 ${evidenceTime(p.photo.addedAtUtcMs, p.photo.utcOffsetMinutes)}',
-            ),
+
             if (p.status == RecordPhotoStatus.saved && coordinator != null)
               _RecordPhoto(
                 evidence: RecordEvidence(
@@ -105,6 +110,20 @@ class RecordEvidencePanel extends StatelessWidget {
             else
               const Text('기록 사진을 열 수 없어요'),
         ],
+        if (stored.bundle != null)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('당시 사진 정보'),
+            children: [
+              for (final (i, p) in stored.bundle!.photos.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    '사진 ${i + 1} · 앱 추가 ${evidenceTime(p.photo.addedAtUtcMs, p.photo.utcOffsetMinutes)}',
+                  ),
+                ),
+            ],
+          ),
         const SizedBox(height: 8),
         Text(
           '유효 사진 판정 ${stored.resultCount}항목 · 미분석 ${stored.unanalyzedCount} · 종류 미지정/지원 외 ${stored.unmappedCount}',
@@ -272,43 +291,39 @@ class _RecordPhotoState extends State<_RecordPhoto> {
       _provider ??= _boundedProvider(path, widget.evidence.photo!.info, 512);
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Image(
-              image: _provider!,
-              height: widget.position == null ? 180 : 96,
-              fit: BoxFit.contain,
-              semanticLabel: widget.position == null
-                  ? '저장 당시 점검 사진'
-                  : '기록 사진 ${widget.position! + 1}',
-              errorBuilder: (_, error, stack) => _failure(error),
-            ),
-            TextButton.icon(
-              key: widget.position == null
-                  ? const Key('record-photo-enlarge')
-                  : Key('record-photo-enlarge-${widget.position}'),
-              icon: const Icon(Icons.zoom_in),
-              label: Text(
-                widget.position == null
-                    ? '기록 사진 확대'
-                    : '기록 사진 ${widget.position! + 1} 확대',
-              ),
-              onPressed: () {
-                if (!widget.session.active) return;
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => _RecordPhotoPage(
-                      path: path,
-                      photo: widget.evidence.photo!,
-                      session: widget.session,
-                      number: (widget.position ?? 0) + 1,
-                    ),
+        child: Semantics(
+          button: true,
+          label: '기록 당시 사진 ${(widget.position ?? 0) + 1} 크게 보기',
+          child: InkWell(
+            key: widget.position == null
+                ? const Key('record-photo-enlarge')
+                : Key('record-photo-enlarge-${widget.position}'),
+            onTap: () {
+              if (!widget.session.active) return;
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => _RecordPhotoPage(
+                    path: path,
+                    photo: widget.evidence.photo!,
+                    session: widget.session,
+                    number: (widget.position ?? 0) + 1,
                   ),
-                );
-              },
+                ),
+              );
+            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Image(
+                  image: _provider!,
+                  height: 200,
+                  fit: BoxFit.contain,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, error, stack) => _failure(error),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       );
     },

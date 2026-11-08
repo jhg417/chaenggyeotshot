@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:chaenggyeotshot/features/analysis/analysis_image.dart';
 import 'package:chaenggyeotshot/features/analysis/analysis_models.dart';
+import 'package:chaenggyeotshot/features/analysis/analysis_activity.dart';
 import 'package:chaenggyeotshot/features/bundles/bundle_coordinator.dart';
 import 'package:chaenggyeotshot/features/bundles/bundle_gateway.dart';
 import 'package:chaenggyeotshot/features/bundles/bundle_models.dart';
@@ -72,6 +73,44 @@ class _Picker implements PhotoGateway {
   Future<XFile?> pick(PhotoSource source) async => file;
   @override
   Future<XFile?> recover() async => null;
+}
+
+class _PausedSave extends _LostAck {
+  _PausedSave(super.sqlite);
+  final entered = Completer<void>();
+  final resume = Completer<void>();
+  @override
+  Future<void> publishOpenAnalysis(
+    OpenRequest request,
+    OpenAnalysisResponse response, {
+    required bool Function() isCurrent,
+  }) async {
+    entered.complete();
+    await resume.future;
+    await sqlite.publishOpenAnalysis(request, response, isCurrent: isCurrent);
+  }
+}
+
+class _PausedFailure extends _LostAck {
+  _PausedFailure(super.sqlite);
+  final entered = Completer<void>();
+  final resume = Completer<void>();
+  @override
+  Future<void> finishOpenAnalysis(
+    String ownerId,
+    String requestId,
+    AnalysisRunState state, {
+    String? failureCode,
+  }) async {
+    if (!entered.isCompleted) entered.complete();
+    await resume.future;
+    await sqlite.finishOpenAnalysis(
+      ownerId,
+      requestId,
+      state,
+      failureCode: failureCode,
+    );
+  }
 }
 
 class _Images implements AnalysisImageSource {
@@ -215,6 +254,60 @@ void main() {
     expect(ai.calls, 1);
     expect(await c.prepareOpenDiscovery(trip.id), isNotNull);
   });
+  test(
+    'analysis feedback distinguishes awaiting response from local publication',
+    () async {
+      c.dispose();
+      final store = _PausedSave(repo);
+      c = BundleCoordinator(
+        ownerId: 'u',
+        repository: store,
+        photos: photos,
+        gateway: ai,
+        images: _Images(),
+      );
+      await c.load(trip.id, ChecklistStage.departure);
+      c.transmissionAcknowledged = true;
+      ai.pending = Completer<OpenAnalysisResponse>();
+      final operation = c.startOpen(
+        trip.id,
+        ChecklistStage.departure,
+        BundlePurpose.discovery,
+      );
+      try {
+        for (var i = 0; i < 200 && ai.calls == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(ai.calls, 1);
+        expect(c.phase, '사진 1장을 함께 분석 중');
+        expect(
+          c.activityFor(trip.id, ChecklistStage.departure)!.step,
+          AnalysisStep.waiting,
+        );
+        expect(c.activityFor(trip.id, ChecklistStage.returning), isNull);
+        ai.pending!.complete(
+          OpenAnalysisResponse(purpose: BundlePurpose.discovery),
+        );
+        await store.entered.future;
+        expect(c.phase, '받은 결과 확인·저장 중');
+        expect(
+          c.activityFor(trip.id, ChecklistStage.departure)!.step,
+          AnalysisStep.saving,
+        );
+        expect(c.busy, isTrue);
+        expect(await repo.listItems('u', trip.id), isEmpty);
+      } finally {
+        if (!ai.pending!.isCompleted) {
+          ai.pending!.complete(
+            OpenAnalysisResponse(purpose: BundlePurpose.discovery),
+          );
+        }
+        if (!store.resume.isCompleted) store.resume.complete();
+        await operation;
+      }
+      expect(c.busy, isFalse);
+    },
+  );
   tearDown(() async {
     c.dispose();
     photos.dispose();
@@ -222,6 +315,86 @@ void main() {
     await repo.close();
     await dir.delete(recursive: true);
   });
+
+  test(
+    'pending refresh and cancel keep previous discovery candidates reachable',
+    () async {
+      expect(
+        await c.startOpen(
+          trip.id,
+          ChecklistStage.departure,
+          BundlePurpose.discovery,
+        ),
+        isTrue,
+      );
+      expect(c.pendingCandidateCount(trip.id), 1);
+      ai.pending = Completer<OpenAnalysisResponse>();
+      final operation = c.startOpen(
+        trip.id,
+        ChecklistStage.departure,
+        BundlePurpose.discovery,
+      );
+      while (ai.calls < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      try {
+        await c.refreshTrip(trip.id);
+        expect(c.pendingCandidateCount(trip.id), isNot(0));
+        await c.cancelForTrip(trip.id);
+        expect(c.pendingCandidateCount(trip.id), 1);
+        expect(
+          (await c.prepareOpenDiscovery(trip.id))!
+              .response
+              .candidates
+              .single
+              .name,
+          '노트북',
+        );
+      } finally {
+        ai.pending!.complete(
+          OpenAnalysisResponse(purpose: BundlePurpose.discovery),
+        );
+        await operation;
+      }
+    },
+  );
+
+  test(
+    'failed gateway stops waiting before delayed local failure bookkeeping',
+    () async {
+      c.dispose();
+      final store = _PausedFailure(repo);
+      c = BundleCoordinator(
+        ownerId: 'u',
+        repository: store,
+        photos: photos,
+        gateway: ai,
+        images: _Images(),
+      );
+      c.transmissionAcknowledged = true;
+      ai.pending = Completer<OpenAnalysisResponse>();
+      final operation = c.startOpen(
+        trip.id,
+        ChecklistStage.departure,
+        BundlePurpose.discovery,
+      );
+      while (ai.calls == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      ai.pending!.completeError(StateError('synthetic network failure'));
+      await store.entered.future;
+      try {
+        expect(
+          c.activityFor(trip.id, ChecklistStage.departure)?.step,
+          isNot(AnalysisStep.waiting),
+        );
+        expect(c.busy, isTrue);
+      } finally {
+        store.resume.complete();
+        expect(await operation, isFalse);
+      }
+    },
+  );
 
   test('free discovery creates laptop once and preserves independent direct checks', () async {
     expect(
@@ -306,6 +479,9 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       }
       await c.cancelForTrip(trip.id);
+      expect(c.activityFor(trip.id, ChecklistStage.departure), isNull);
+      expect(c.noticeFor(trip.id, ChecklistStage.departure), contains('중단'));
+      expect(c.noticeFor(trip.id, ChecklistStage.returning), isNull);
       ai.pending!.complete(
         OpenAnalysisResponse(
           purpose: BundlePurpose.discovery,

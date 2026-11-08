@@ -8,6 +8,7 @@ import '../bundles/bundle_widgets.dart';
 import '../storage/storage_failure.dart';
 import '../trips/trip_models.dart';
 import 'open_models.dart';
+import 'open_profile_editor.dart';
 
 String _normalized(String name) =>
     name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
@@ -61,7 +62,9 @@ Future<bool?> showOpenProfileDialog(
                     key: const Key('open-profile-name'),
                     controller: name,
                     enabled: !saving,
-                    decoration: const InputDecoration(labelText: '대조 이름'),
+                    decoration: const InputDecoration(
+                      labelText: '사진에서 찾을 물품 이름',
+                    ),
                     validator: (v) =>
                         v == null ||
                             v.trim().isEmpty ||
@@ -196,9 +199,7 @@ class _OpenTargetDialogState extends State<OpenTargetDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '선택 ${_selected.length}/20 · 품목 종류 제한은 없어요.\n수동 항목도 대조 이름을 확인해 포함할 수 있어요.',
-              ),
+              Text('선택 ${_selected.length}/20 · 사진에서 찾을 이름을 확인해주세요.'),
               if (widget.items.isEmpty) const Text('준비물을 먼저 등록해주세요.'),
               for (final item in widget.items) ...[
                 CheckboxListTile(
@@ -221,30 +222,20 @@ class _OpenTargetDialogState extends State<OpenTargetDialog> {
                           }
                         }),
                 ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: _editing
-                        ? null
-                        : () async {
-                            setState(() => _editing = true);
-                            final saved = await showOpenProfileDialog(
-                              context,
-                              c,
-                              widget.tripId,
-                              item,
-                              widget.stage,
-                            );
-                            if (!mounted) return;
-                            setState(() {
-                              _editing = false;
-                              if (saved == true) _selected.add(item.id);
-                            });
-                          },
-                    child: Text(
-                      profiles[item.id] == null ? '대조 이름 확인' : '대조 정보 수정',
-                    ),
-                  ),
+                OpenProfileEditor(
+                  key: ValueKey(item.id),
+                  coordinator: c,
+                  tripId: widget.tripId,
+                  stage: widget.stage,
+                  item: item,
+                  profile: profiles[item.id],
+                  enabled: !_editing,
+                  onSavingChanged: (saving) {
+                    if (mounted) setState(() => _editing = saving);
+                  },
+                  onSaved: () {
+                    if (mounted) setState(() => _selected.add(item.id));
+                  },
                 ),
                 const Divider(height: 1),
               ],
@@ -471,7 +462,7 @@ class _OpenAnalysisSectionState extends State<OpenAnalysisSection> {
     final comparison = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('저장한 준비물 목록을 사진과 대조해요. 사진 판정과 직접 완료 체크는 별개예요.'),
+        const Text('선택한 준비물을 사진과 대조해요.'),
         OutlinedButton(
           key: const Key('bundle-comparison'),
           onPressed: enabled ? () => _run(BundlePurpose.comparison) : null,
@@ -488,11 +479,17 @@ class _OpenAnalysisSectionState extends State<OpenAnalysisSection> {
             onPressed: enabled ? () => _run(BundlePurpose.discovery) : null,
             child: const Text('사진에서 준비물 찾기'),
           ),
-          TextButton(
-            key: const Key('bundle-review'),
-            onPressed: !c.busy && !_opening ? _review : null,
-            child: Text(_opening ? '후보 확인 중…' : '추가 대기 후보 검토'),
-          ),
+          if (value?.discoveryRequestId != null &&
+              c.pendingCandidateCount(widget.tripId) != 0)
+            TextButton(
+              key: const Key('bundle-review'),
+              onPressed: !c.busy && !_opening ? _review : null,
+              child: Text(
+                _opening
+                    ? '후보 확인 중…'
+                    : '찾은 준비물 확인${c.pendingCandidateCount(widget.tripId) == null ? '' : ' · ${c.pendingCandidateCount(widget.tripId)}개'}',
+              ),
+            ),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: const Text('기존 목록 대조 (선택)'),
@@ -500,19 +497,12 @@ class _OpenAnalysisSectionState extends State<OpenAnalysisSection> {
           ),
         ] else
           comparison,
-        if (c.busy) ...[
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              '${c.phase.isEmpty ? '저장 중…' : c.phase} · 직접 점검은 계속할 수 있어요.',
-            ),
-          ),
-          const LinearProgressIndicator(),
-          TextButton(
-            onPressed: () => c.cancelForTrip(widget.tripId),
-            child: const Text('분석 취소'),
-          ),
-        ],
+        if (c.busy && c.activityFor(widget.tripId, widget.stage) == null)
+          Text(c.writing ? '변경 사항 저장 중…' : '진행 중인 작업이 끝나면 분석할 수 있어요.'),
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text('사진 결과는 참고 정보예요. 실제 준비·회수는 직접 체크해주세요.'),
+        ),
         if (c.hasUnsavedResult)
           OutlinedButton(
             onPressed: !c.busy
@@ -670,9 +660,7 @@ class _OpenDiscoveryDialogState extends State<OpenDiscoveryDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '이름이 맞으면 그대로 추가하세요. 수량은 AI가 센 값이 아니에요. 직접 확인 후 선택한 준비물만 한 번에 추가해요.',
-            ),
+            const Text('추가할 준비물을 선택하고 수량을 직접 확인해주세요.'),
             if (_drafts.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
@@ -688,9 +676,7 @@ class _OpenDiscoveryDialogState extends State<OpenDiscoveryDialog> {
                       key: Key('open-select-${d.candidate.key}'),
                       contentPadding: EdgeInsets.zero,
                       title: Text(d.name.text),
-                      subtitle: Text(
-                        '${d.candidate.aggregate.label} · ${d.candidate.observations.values.first.reason}',
-                      ),
+                      subtitle: Text('사진 판정: ${d.candidate.aggregate.label}'),
                       value: d.selected,
                       onChanged: _saving
                           ? null
@@ -940,12 +926,37 @@ class OpenResultRow extends StatelessWidget {
           ],
         );
       }
+      final needsName =
+          overview?.profiles.any((p) => p.itemId == item.id) != true;
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: Text(
-          overview?.profiles.any((p) => p.itemId == item.id) == true
-              ? '사진 판정: 미분석'
-              : '사진 판정: 대조 이름 미확인 · 수동 점검',
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Semantics(
+              excludeSemantics: true,
+              label: needsName ? '사진 대조용 이름 확인 필요' : '사진 분석 전',
+              child: Text(
+                needsName ? '사진 대조 이름 확인 필요' : '사진 분석 전',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            if (needsName)
+              TextButton(
+                key: Key('open-row-profile-${item.id}'),
+                onPressed: coordinator.busy || coordinator.hasUnsavedResult
+                    ? null
+                    : () => showOpenProfileDialog(
+                        context,
+                        coordinator,
+                        tripId,
+                        item,
+                        stage,
+                      ),
+                child: const Text('이름 확인'),
+              ),
+          ],
         ),
       );
     }

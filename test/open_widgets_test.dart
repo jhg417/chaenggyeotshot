@@ -62,6 +62,7 @@ void main() {
       );
       expect(find.byKey(const Key('open-name-C1')), findsNothing);
       expect(find.byKey(const Key('open-confirm-quantity-C1')), findsOneWidget);
+      expect(find.textContaining('펼친 노트북이 보여요.'), findsNothing);
       await t.tap(find.byKey(const Key('open-confirm-quantity-C1')));
       await t.pump();
       await t.tap(find.text('선택한 준비물 추가'));

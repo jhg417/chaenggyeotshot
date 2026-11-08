@@ -49,7 +49,12 @@ class FirebaseAnalysisGateway
         );
         _trace('sdk_generate_begin', clock);
         try {
-          return await model.generateContent(contents);
+          final response = await model.generateContent(contents);
+          _traceResponse(response, clock);
+          return response;
+        } catch (error) {
+          _traceTerminalError(error, clock);
+          rethrow;
         } finally {
           _trace('sdk_generate_end', clock);
         }
@@ -207,8 +212,20 @@ seen=그 사진에 외형이 보임, not_seen=그 사진에서 확인되지 않�
           result.text == null) {
         throw const AnalysisFailure('INVALID_AI_RESPONSE');
       }
-      return parseOpenAnalysisResponse(result.text!, slots, purpose, subjects);
+      final parsed = parseOpenAnalysisResponse(
+        result.text!,
+        slots,
+        purpose,
+        subjects,
+      );
+      if (kDebugMode) {
+        debugPrint('[AI_DIAG] open_validation passed purpose=${purpose.name}');
+      }
+      return parsed;
     } on AnalysisFailure {
+      if (kDebugMode) {
+        debugPrint('[AI_DIAG] open_validation rejected');
+      }
       rethrow;
     } on QuotaExceeded {
       throw const AnalysisFailure('RATE_LIMITED');
@@ -525,6 +542,63 @@ void _trace(String stage, Stopwatch clock) {
       '[AI_DIAG] gateway $stage elapsed_ms=${clock.elapsedMilliseconds}',
     );
   }
+}
+
+// Metadata only. An SDK response is not proof of a valid/applicable checklist.
+void _traceResponse(GenerateContentResponse response, Stopwatch clock) {
+  if (!kDebugMode) return;
+  final usage = response.usageMetadata;
+  final finishes = response.candidates
+      .map((candidate) => candidate.finishReason?.name ?? 'none')
+      .join(',');
+  debugPrint(
+    '[AI_DIAG] response elapsed_ms=${clock.elapsedMilliseconds} '
+    'candidates=${response.candidates.length} finish=$finishes '
+    'blocked=${response.promptFeedback?.blockReason != null} '
+    'input_tokens=${usage?.promptTokenCount ?? -1} '
+    'output_tokens=${usage?.candidatesTokenCount ?? -1} '
+    'thinking_tokens=${usage?.thoughtsTokenCount ?? -1}',
+  );
+}
+
+void _traceTerminalError(Object error, Stopwatch clock) {
+  if (!kDebugMode) return;
+  final kind = error is QuotaExceeded
+      ? 'quota'
+      : error is InvalidApiKey
+      ? 'api_key'
+      : error is ServiceApiNotEnabled
+      ? 'api_disabled'
+      : error is UnsupportedUserLocation
+      ? 'user_location'
+      : error is FirebaseException
+      ? 'firebase_native'
+      : error is FirebaseAIException
+      ? 'firebase_ai'
+      : error is SocketException
+      ? 'socket'
+      : 'other';
+  const codes = {
+    'unknown',
+    'network-request-failed',
+    'internal-error',
+    'too-many-requests',
+    'unauthenticated',
+    'permission-denied',
+    'resource-exhausted',
+    'unavailable',
+  };
+  const plugins = {'firebase_auth', 'firebase_app_check', 'firebase_ai'};
+  final code = error is FirebaseException && codes.contains(error.code)
+      ? error.code
+      : 'other';
+  final plugin = error is FirebaseException && plugins.contains(error.plugin)
+      ? error.plugin
+      : 'other';
+  debugPrint(
+    '[AI_DIAG] terminal_error elapsed_ms=${clock.elapsedMilliseconds} '
+    'kind=$kind plugin=$plugin code=$code',
+  );
 }
 
 // Only classifications derived from a fixed list; never print SDK error text.

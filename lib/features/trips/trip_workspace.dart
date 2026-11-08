@@ -1098,7 +1098,7 @@ class _TripDetailState extends State<_TripDetail> with RouteAware {
                             ),
                           ),
                         ),
-                      if (widget.photos != null && !bundleMode)
+                      if (widget.photos != null && widget.bundles == null)
                         SliverPadding(
                           padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
                           sliver: SliverToBoxAdapter(

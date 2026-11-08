@@ -36,7 +36,7 @@ extension OpenBundleActions on BundleCoordinator {
     _trip = trip;
     _busy = true;
     error = null;
-    phase = '사진 준비 중';
+    _showActivity(trip, stage, AnalysisStep.preparing);
     _openReviews.clear();
     _emit();
     OpenRequest? request;
@@ -64,7 +64,12 @@ extension OpenBundleActions on BundleCoordinator {
         if (!current(generation)) return false;
       }
       storageHealth?.ensureAvailable();
-      phase = '사진 ${prepared.length}장 분석 중';
+      _showActivity(
+        trip,
+        stage,
+        AnalysisStep.waiting,
+        request.set.photos.map((p) => p.id),
+      );
       _emit();
       final response = await (gateway as OpenAnalysisGateway)
           .analyzeOpen(
@@ -78,6 +83,13 @@ extension OpenBundleActions on BundleCoordinator {
       if (!current(generation)) return false;
       response.requireInput(request.set.slots, request.subjects);
       _openResponse = response;
+      _showActivity(
+        trip,
+        stage,
+        AnalysisStep.saving,
+        request.set.photos.map((p) => p.id),
+      );
+      _emit();
       storageHealth?.ensureAvailable();
       await _openRepository.publishOpenAnalysis(
         request,
@@ -91,6 +103,9 @@ extension OpenBundleActions on BundleCoordinator {
       return current(generation);
     } catch (e) {
       if (!current(generation)) return false;
+      _activity = null;
+      phase = '';
+      _emit();
       if (_openResponse != null &&
           (e is! AnalysisFailure || analysisStorageFailure(e) != null)) {
         error =
@@ -122,6 +137,7 @@ extension OpenBundleActions on BundleCoordinator {
       if (current(generation)) {
         _busy = false;
         phase = '';
+        _activity = null;
         _emit();
       } else if (request != null) {
         await _finishOpen(request, AnalysisRunState.cancelled);
@@ -149,6 +165,12 @@ extension OpenBundleActions on BundleCoordinator {
     if (request == null || response == null || busy || _disposed) return false;
     final generation = _generation;
     _busy = true;
+    _showActivity(
+      request.tripId,
+      request.stage,
+      AnalysisStep.saving,
+      request.set.photos.map((p) => p.id),
+    );
     _emit();
     try {
       storageHealth?.ensureAvailable();
@@ -180,6 +202,8 @@ extension OpenBundleActions on BundleCoordinator {
     } finally {
       if (current(generation)) {
         _busy = false;
+        _activity = null;
+        phase = '';
         _emit();
       }
     }

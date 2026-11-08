@@ -209,13 +209,32 @@ void main() {
         160,
         scrollable: find.byType(Scrollable).first,
       );
+      // Native photo reads can finish after the lazy sliver estimates its size.
+      await _until(
+        t,
+        () => t
+            .widgetList<Semantics>(find.byType(Semantics))
+            .any(
+              (s) =>
+                  s.properties.label == '사진 1 크게 보기' &&
+                  s.properties.value == '불러옴',
+            ),
+      );
+      await t.scrollUntilVisible(
+        find.byKey(const Key('bundle-discovery')),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
       await _until(
         t,
         () =>
+            find.byKey(const Key('bundle-discovery')).evaluate().isNotEmpty &&
             t
-                .widget<FilledButton>(find.byKey(const Key('bundle-discovery')))
-                .onPressed !=
-            null,
+                    .widget<FilledButton>(
+                      find.byKey(const Key('bundle-discovery')),
+                    )
+                    .onPressed !=
+                null,
       );
       await t.ensureVisible(find.byKey(const Key('bundle-discovery')));
       await t.pumpAndSettle();

@@ -306,6 +306,12 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
                     const SizedBox(height: 12),
                     const Text('저장 당시 상태예요. 현재 점검과 다를 수 있어요'),
                     const SizedBox(height: 8),
+                    Text(
+                      '완료 ${record.summary.completedCount} / ${record.summary.targetCount}항목 · 미완료 ${record.summary.incompleteCount}',
+                    ),
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(value: record.summary.progress),
+                    const SizedBox(height: 16),
                     RecordEvidencePanel(
                       evidence: record.evidence,
                       evidenceError: record.evidenceError,
@@ -313,11 +319,6 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
                       coordinator: widget.evidence,
                     ),
                     const SizedBox(height: 16),
-                    Text(
-                      '완료 ${record.summary.completedCount} / ${record.summary.targetCount}항목 · 미완료 ${record.summary.incompleteCount}',
-                    ),
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(value: record.summary.progress),
                     const SizedBox(height: 12),
                     Wrap(
                       spacing: 8,

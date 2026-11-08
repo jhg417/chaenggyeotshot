@@ -97,7 +97,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('기록 사진 3장 중 0장 보관'), findsOneWidget);
+      expect(find.text('기록 당시 사진 3장 중 0장 보관'), findsOneWidget);
       expect(find.textContaining('사진 2 · 파일 제외'), findsOneWidget);
       await tester.ensureVisible(find.text('판정 상세'));
       await tester.tap(find.text('판정 상세'));

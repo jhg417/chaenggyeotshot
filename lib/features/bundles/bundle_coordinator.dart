@@ -6,6 +6,7 @@ import '../analysis/analysis_coordinator.dart';
 import '../analysis/analysis_gateway.dart';
 import '../analysis/analysis_image.dart';
 import '../analysis/analysis_models.dart';
+import '../analysis/analysis_activity.dart';
 import '../analysis/discovery_models.dart';
 import '../photos/photo_coordinator.dart';
 import '../photos/photo_file_store.dart';
@@ -55,6 +56,18 @@ class BundleCoordinator extends ChangeNotifier {
   final _reviews = Map<BundleDiscoveryReview, int>.identity();
   final _openOverviews = <(int, ChecklistStage), OpenOverview>{};
   final _openReviews = Map<OpenReview, int>.identity();
+  final _candidateCounts = <int, (String, String?, int)>{};
+  int? pendingCandidateCount(int trip) {
+    final current = _openOverviews[(trip, ChecklistStage.departure)];
+    final cached = _candidateCounts[trip];
+    return current != null &&
+            cached != null &&
+            cached.$1 == current.set.contextKey &&
+            cached.$2 == current.discoveryRequestId
+        ? cached.$3
+        : null;
+  }
+
   OpenRequest? _openRequest;
   OpenAnalysisResponse? _openResponse;
   final _leases = <String, VoidPhotoLease>{};
@@ -62,6 +75,34 @@ class BundleCoordinator extends ChangeNotifier {
   PendingPhotoSetRequest? draft;
   String? error;
   String phase = '';
+  AnalysisActivity? _activity;
+  final _notices = <(int, ChecklistStage), String>{};
+  AnalysisActivity? activityFor(int trip, ChecklistStage stage) {
+    final value = _activity;
+    return current(_generation) &&
+            value?.tripId == trip &&
+            value?.stage == stage
+        ? value
+        : null;
+  }
+
+  String? noticeFor(int trip, ChecklistStage stage) => _notices[(trip, stage)];
+  void _showActivity(
+    int trip,
+    ChecklistStage stage,
+    AnalysisStep step, [
+    Iterable<String> ids = const [],
+  ]) {
+    _notices.remove((trip, stage));
+    _activity = AnalysisActivity(
+      tripId: trip,
+      stage: stage,
+      step: step,
+      photoIds: ids,
+    );
+    phase = _activity!.label;
+  }
+
   bool _disposed = false, _busy = false, writing = false;
   int _generation = 0;
   BundleAnalysisRequest? _request;
@@ -109,6 +150,29 @@ class BundleCoordinator extends ChangeNotifier {
         );
         if (_disposed || _loads[key] != n) return;
         _openOverviews[key] = open;
+        if (stage == ChecklistStage.departure) {
+          try {
+            final review = await _openRepository.getOpenDiscoveryReview(
+              ownerId,
+              trip,
+            );
+            if (_disposed || _loads[key] != n) return;
+            if (review == null &&
+                (open.discoveryState == AnalysisRunState.pending ||
+                    open.latestState == AnalysisRunState.pending)) {
+              // Pending review guards are not evidence of an empty result.
+              _candidateCounts.remove(trip);
+            } else {
+              _candidateCounts[trip] = (
+                open.set.contextKey,
+                open.discoveryRequestId,
+                review?.response.candidates.length ?? 0,
+              );
+            }
+          } catch (_) {
+            if (!_disposed && _loads[key] == n) _candidateCounts.remove(trip);
+          }
+        }
       }
     } catch (failure) {
       if (!_disposed) {
@@ -464,7 +528,7 @@ class BundleCoordinator extends ChangeNotifier {
     _busy = true;
     error = null;
     _reviews.clear();
-    phase = '사진 준비 중';
+    _showActivity(trip, stage, AnalysisStep.preparing);
     _emit();
     BundleAnalysisRequest? request;
     VoidPhotoLease? release;
@@ -488,7 +552,12 @@ class BundleCoordinator extends ChangeNotifier {
         if (!current(generation)) return false;
       }
       storageHealth?.ensureAvailable();
-      phase = '사진 ${prepared.length}장 분석 중';
+      _showActivity(
+        trip,
+        stage,
+        AnalysisStep.waiting,
+        request.set.photos.map((p) => p.id),
+      );
       _emit();
       final result = await gateway!
           .analyzeBundle(
@@ -501,6 +570,13 @@ class BundleCoordinator extends ChangeNotifier {
       if (!current(generation)) return false;
       result.requireInput(request.set.slots, request.kinds);
       _response = result;
+      _showActivity(
+        trip,
+        stage,
+        AnalysisStep.saving,
+        request.set.photos.map((p) => p.id),
+      );
+      _emit();
       storageHealth?.ensureAvailable();
       await repository.publishBundleAnalysis(
         request,
@@ -514,6 +590,9 @@ class BundleCoordinator extends ChangeNotifier {
       return current(generation);
     } catch (e) {
       if (!current(generation)) return false;
+      _activity = null;
+      phase = '';
+      _emit();
       if (_response != null &&
           (e is! AnalysisFailure || analysisStorageFailure(e) != null)) {
         error =
@@ -545,6 +624,7 @@ class BundleCoordinator extends ChangeNotifier {
       if (current(generation)) {
         _busy = false;
         phase = '';
+        _activity = null;
         _emit();
       } else if (request != null) {
         await _finish(request, AnalysisRunState.cancelled);
@@ -572,6 +652,12 @@ class BundleCoordinator extends ChangeNotifier {
     if (r == null || result == null || busy || _disposed) return false;
     final generation = _generation;
     _busy = true;
+    _showActivity(
+      r.tripId,
+      r.stage,
+      AnalysisStep.saving,
+      r.set.photos.map((p) => p.id),
+    );
     _emit();
     try {
       storageHealth?.ensureAvailable();
@@ -603,6 +689,8 @@ class BundleCoordinator extends ChangeNotifier {
     } finally {
       if (current(generation)) {
         _busy = false;
+        _activity = null;
+        phase = '';
         _emit();
       }
     }
@@ -678,7 +766,13 @@ class BundleCoordinator extends ChangeNotifier {
     if (_disposed || _trip != trip) return;
     final r = _request;
     final free = _openRequest;
-    ++_generation;
+    final activity = _activity;
+    if (activity != null && notify) {
+      _notices[(activity.tripId, activity.stage)] =
+          '결과 기다리기를 중단했어요. 이미 보낸 요청은 계속 처리될 수 있어요.';
+    }
+    _activity = null;
+    final generation = ++_generation;
     _request = null;
     _response = null;
     _busy = false;
@@ -691,12 +785,17 @@ class BundleCoordinator extends ChangeNotifier {
     if (notify) _emit();
     if (r != null) await _finish(r, AnalysisRunState.cancelled);
     if (free != null) await _finishOpen(free, AnalysisRunState.cancelled);
+    if (notify && current(generation) && (r != null || free != null)) {
+      await load(trip, free?.stage ?? r!.stage);
+    }
   }
 
   @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _activity = null;
+    _notices.clear();
     ++_generation;
     final r = _request, d = draft;
     final free = _openRequest;

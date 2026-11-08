@@ -206,7 +206,7 @@ void main() {
       await until(
         tester,
         () =>
-            find.text('사진 1 제거').evaluate().isNotEmpty &&
+            find.byKey(const Key('photo-actions-1')).evaluate().isNotEmpty &&
             tester
                     .widget<FilledButton>(
                       find.byKey(const Key('bundle-editor-save')),
@@ -308,7 +308,7 @@ void main() {
       await until(
         tester,
         () =>
-            find.text('사진 1 제거').evaluate().isNotEmpty &&
+            find.byKey(const Key('photo-actions-1')).evaluate().isNotEmpty &&
             tester
                     .widget<FilledButton>(
                       find.byKey(const Key('bundle-editor-save')),

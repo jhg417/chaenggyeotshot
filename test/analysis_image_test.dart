@@ -11,12 +11,12 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final dimensions in [
-    (width: 2800, height: 120, expectedWidth: 1536, expectedHeight: 65),
-    (width: 120, height: 2800, expectedWidth: 65, expectedHeight: 1536),
+    (width: 2800, height: 120, expectedWidth: 1024, expectedHeight: 43),
+    (width: 120, height: 2800, expectedWidth: 43, expectedHeight: 1024),
     (width: 640, height: 480, expectedWidth: 640, expectedHeight: 480),
   ]) {
     test(
-      'default analysis PNG is capped at 1536 without upscaling or overwriting ${dimensions.width}x${dimensions.height}',
+      'default analysis PNG is capped at 1024 without upscaling or overwriting ${dimensions.width}x${dimensions.height}',
       () async {
         final dir = await Directory.systemTemp.createTemp('analysis-image-');
         try {
@@ -58,8 +58,8 @@ void main() {
           final decoded = (await codec.getNextFrame()).image;
           expect(decoded.width, dimensions.expectedWidth);
           expect(decoded.height, dimensions.expectedHeight);
-          expect(decoded.width, lessThanOrEqualTo(1536));
-          expect(decoded.height, lessThanOrEqualTo(1536));
+          expect(decoded.width, lessThanOrEqualTo(1024));
+          expect(decoded.height, lessThanOrEqualTo(1024));
           expect(bytes.length, lessThanOrEqualTo(4 * 1024 * 1024));
           decoded.dispose();
           codec.dispose();

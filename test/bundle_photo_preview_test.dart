@@ -146,6 +146,97 @@ void main() {
     },
   );
 
+  testWidgets(
+    'gallery selection changes preview without reordering stored photos',
+    (tester) async {
+      await mount(tester);
+      await tester.tap(find.byKey(const Key('bundle-guide-cancel')));
+      await _until(tester, () => editorClosed && bundle.draft == null);
+      await tester.runAsync(() async {
+        for (var i = 0; i < 3; i++) {
+          final recorder = ui.PictureRecorder();
+          Canvas(recorder).drawColor(
+            [Colors.blue, Colors.red, Colors.black][i],
+            BlendMode.src,
+          );
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(80, 120);
+          final data = await image.toByteData(format: ui.ImageByteFormat.png);
+          final f = await File('${dir.path}/gallery$i.png')
+              .writeAsBytes(data!.buffer.asUint8List());
+          picker.selected.add(XFile(f.path));
+          image.dispose();
+          picture.dispose();
+        }
+      });
+      await pumpStorageOperation(tester, () async {
+        await bundle.edit(1, ChecklistStage.departure);
+        await bundle.pick(PhotoSource.gallery);
+        await bundle.confirm();
+      });
+      final before = (await pumpStorageOperation(
+        tester,
+        () => repo.getPhotoSet('u', 1, ChecklistStage.departure),
+      ))!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: BundlePhotoSection(
+                coordinator: bundle,
+                tripId: 1,
+                stage: ChecklistStage.departure,
+                enabled: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('미리보기 1/3'),
+        findsOneWidget,
+        reason:
+            'stored=${before.photos.length}; visible=${tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).join("/")}',
+      );
+      await _until(
+        tester,
+        () => tester
+            .widgetList<Semantics>(find.byType(Semantics))
+            .any(
+              (s) =>
+                  s.properties.label == '사진 1 크게 보기' &&
+                  s.properties.value == '불러옴',
+            ),
+      );
+      await tester.tap(find.byKey(const Key('photo-choice-3')));
+      await tester.pump();
+      expect(find.text('미리보기 3/3'), findsOneWidget);
+      await _until(
+        tester,
+        () => tester
+            .widgetList<Semantics>(find.byType(Semantics))
+            .any(
+              (s) =>
+                  s.properties.label == '사진 3 크게 보기' &&
+                  s.properties.value == '불러옴',
+            ),
+      );
+      final after = (await pumpStorageOperation(
+        tester,
+        () => repo.getPhotoSet('u', 1, ChecklistStage.departure),
+      ))!;
+      expect(after.contextKey, before.contextKey);
+      expect(after.photos.map((p) => p.id), before.photos.map((p) => p.id));
+      await _until(
+        tester,
+        () => PaintingBinding.instance.imageCache.pendingImageCount == 0,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final scaled in [false, true]) {
     testWidgets(
       'all three photo orientations remain whole with reachable actions scaled=$scaled',

@@ -39,7 +39,7 @@ class StoredAnalysisImageSource implements AnalysisImageSource {
           descriptor.height != photo.info.height) {
         throw const AnalysisFailure('INVALID_INPUT');
       }
-      for (final side in [1536, 1024]) {
+      for (final side in [1024]) {
         final scale = math.min(
           1.0,
           side / math.max(descriptor.width, descriptor.height),

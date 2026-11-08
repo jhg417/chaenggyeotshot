@@ -16,6 +16,8 @@ import 'package:chaenggyeotshot/features/photos/photo_widgets.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
+import 'support/delegating_repository.dart';
+
 class _Auth implements AuthGateway {
   @override
   Future<void> sendPasswordResetEmail(String email) async {}
@@ -127,7 +129,12 @@ void main() {
         await tester.pump();
       });
       await tester.pumpWidget(
-        ChaenggyeotshotApp(auth: _Auth(), repository: repo, photos: photos),
+        // Exercise the retained legacy route without the bundle capability.
+        ChaenggyeotshotApp(
+          auth: _Auth(),
+          repository: DelegatingRepository(repo),
+          photos: photos,
+        ),
       );
       await _until(tester, () => find.text('여행').evaluate().isNotEmpty);
       await tester.tap(find.text('여행').first);
@@ -219,7 +226,11 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(
-        ChaenggyeotshotApp(auth: _Auth(), repository: repo, photos: photos),
+        ChaenggyeotshotApp(
+          auth: _Auth(),
+          repository: DelegatingRepository(repo),
+          photos: photos,
+        ),
       );
       await _until(tester, () => find.text('여행').evaluate().isNotEmpty);
       await tester.tap(find.text('여행').first);

@@ -1,5 +1,7 @@
 # 챙겼샷
 
+> **UI/UX 후속 개선:** 큰 사진 미리보기와 선택 썸네일·사진별 관리 메뉴, 간결한 항목/후보·인라인 이름 확인·기록 요약을 적용합니다. 파란 스캔은 실제 AI 응답 대기에만 움직이며 직접 체크와 별개입니다. AI 비활성 앱은 외부 분석을 시작하지 않으므로 스캔도 시작하지 않습니다. [구현·검증·제한](docs/UI_UX_REFINEMENT_STATUS.md).
+
 > **저장 오류 대응:** 사진 누락·공간 부족·DB 오류를 구분하고 입력과 마지막 확인 상태를 유지합니다. 자료 보호 안내가 나오면 원인을 해결한 뒤 **상태 확인 → 다시 사용**을 누르세요. 앱을 다시 켜도 중단 확인 표식을 검사하며, 기존 DB가 없거나 비어 있으면 빈 DB로 대체하지 않습니다. SQLite v10·사진·체크·기록을 유지하며 초기화·앱 제거·자동 복원은 하지 않습니다. [구현·검증·한계](docs/STORAGE_RECOVERY_STATUS.md).
 
 현재 자유 품목 설계v0.1을 적용했습니다. 고정6종 없이 출발 사진에서 후보를 찾고 검토 후 추가하며, 복귀는 같은 여행의 확인한 대조 이름/힌트와 항목 ID를 기준으로 대조합니다. SQLite v10은 기존23테이블과 사진/체크/기록을 보존하고 새8테이블만 추가합니다. 구형 분석·기록 읽기도 유지합니다. [현재 구현·검증·미검증](docs/OPEN_ITEM_RECOGNITION_STATUS.md)을 확인하세요. 실제 사진 품질 시험은 보류 중입니다.
@@ -20,7 +22,7 @@
 
 > **근거 길이 비교:** 기존/40~60자 지시를 각3회 시험했습니다. 판정은 모두 일치했지만 기존 응답이 이미 짧아 출력이 늘었고 속도 개선은 확인되지 않아 기본 설정을 유지했습니다. [비교 결과](docs/SHORT_REASON_TRIAL_STATUS.md)를 참조하세요.
 
-> **분석용 이미지 기본1536px:** 추가 실행 옵션 없이 분석 PNG 긴 변을 최대1536px로 준비합니다. 원본·미리보기·모델·기존 근거 지시·체크·기록은 유지합니다. [기본값 적용·검증](docs/ANALYSIS_IMAGE_DEFAULT_STATUS.md), [이전 실사진 비교](docs/RESOLUTION_TRIAL_STATUS.md)를 참조하세요.
+> **분석용 이미지 기본1024px:** 추가 실행 옵션 없이 분석 PNG 긴 변을 최대1024px로 준비하며 작은 사진은 확대하지 않습니다. 원본·미리보기·모델·기존 프롬프트·체크·기록은 유지합니다. [기본값 적용·검증](docs/ANALYSIS_1024_DEFAULT_STATUS.md), [1536/1024px 실사진 비교와 한계](docs/OPEN_RESOLUTION_1024_TRIAL_STATUS.md), [과거1536px 적용 이력](docs/ANALYSIS_IMAGE_DEFAULT_STATUS.md)을 참조하세요.
 
 > **사진·AI 점검 기록(v8):** 기록 저장 시 당시 사진을 독립 복사하고 원래 AI·사용자 수정·직접 체크를 구분해 보관합니다. 사진 교체·여행 삭제 뒤에도 기록을 유지하며, 기록 삭제는 해당 첨부만 정리합니다. [사용·검증·제한](docs/RECORD_EVIDENCE_STATUS.md)을 참조하세요.
 
@@ -55,13 +57,13 @@
 - 점검 시점 기록 저장·전체/여행별/출발·복귀별 조회·읽기 전용 상세·확인 후 기록 삭제
 - UID별 SQLite 데이터 분리, 앱 재실행 후 로컬 데이터 보존
 - 출발·복귀별 사진 촬영/선택·확대 미리보기·명시적 확정·교체·취소 및 재실행 후 기기 보관
-- 사진 분석 종류 명시적 설정·시험 후보1~6종 요청, 원래 AI 판정·개별 사용자 수정·원래 값 복원
+- 고정 품목 목록 없는 출발 최대20후보 발견·같은 여행의 최대20선택 항목 복귀 대조, 원래 AI 판정·개별 사용자 수정·원래 값 복원
 - 분석 중 수동 점검 유지·취소/늦은 응답 차단·받은 결과의 로컬 저장 재시도·재실행 복원
 - 입력 검증, 저장 중 중복 제출 방지, 실패 시 입력 유지, 오류 재시도
 
-사진 입력과 현재 사진의 AI 종류 연결·판정 표시·수정/복원을 구현했습니다. 최종 완료는 사용자가 직접 체크하며, 기록 저장으로 당시 사진/원래·수정 판정·직접 체크를 별도로 보관할 수 있습니다.
+사진1~3장 입력과 사용자 확인 대조 이름/선택 힌트·판정 표시·수정/복원을 구현했습니다. 최종 완료는 사용자가 직접 체크하며, 기록 저장으로 당시 독립 사진/원래·수정 판정·직접 체크를 별도로 보관할 수 있습니다. 구형6종의 분석/기록 읽기는 유지합니다.
 
-AI는 **Firebase AI Logic** 공식 Flutter SDK·관리형 프록시로 연결합니다. [승인 설계 v0.2](docs/superpowers/specs/2026-10-30-ai-analysis-design.md)와 [구현/검증 보고](docs/AI_ANALYSIS_STATUS.md)를 참고하세요. **기본 실행에서는 AI 연결 안내만 표시**하며 [Firebase AI 설정 안내](docs/FIREBASE_AI_SETUP.md)를 확인한 뒤 ENABLE_FIREBASE_AI=true로 켭니다. 실제 콘솔/보안 설정·외부 AI 호출과 최종 지원 품목/인식 합격은 앱 코드 구현과 별개입니다. 기존 UI·SQLite 데이터·두 체크·사진·수동 기록은 유지합니다.
+AI는 **Firebase AI Logic** 공식 Flutter SDK·관리형 프록시로 연결합니다. 현재 새 요청은 [자유 품목 v0.1](docs/superpowers/specs/2026-11-02-open-item-recognition-design.md)·[구현/검증](docs/OPEN_ITEM_RECOGNITION_STATUS.md)을 따르며 v0.2/6종 설명은 도입 이력입니다. `ENABLE_FIREBASE_AI`를 생략하거나 false로 빌드하면 연결 안내만 표시합니다. true는 실제 AI gateway 사용 설정이며 앱 실행/사진 확정만으로 분석하지 않습니다. **현재 사진 품질 시험과 추가 AI 호출은 보류 중**입니다. [최신 Firebase 설정·자료 보존 업데이트 안내](docs/FIREBASE_AI_SETUP.md)를 따르고, 실제 콘솔/보안 설정·작은 표본/일반 품질 합격은 구분합니다.
 
 2026-10-31 사용자 승인 실사진 비교는 사진을 **한 장씩 세 번** 요청한 시험입니다. Flash-Lite/MINIMAL은 단일 사진별9.536~11.114초에 응답했고 표본18개 존재 판정이 대조 기준과 일치했습니다. 이후 `gemini-3.5-flash-lite`/MINIMAL을 기본값으로 적용했습니다. 이 결과를 새3장 묶음의 속도·품질로 취급하지 않습니다. 모델 응답 대기40초와 기존 저장 정책은 유지하며 [AI 검증 보고](docs/AI_ANALYSIS_STATUS.md)를 따릅니다.
 
@@ -75,7 +77,7 @@ AI는 **Firebase AI Logic** 공식 Flutter SDK·관리형 프록시로 연결합
 2. 메일 앱의 받은편지함/스팸함을 확인하고 메일 링크의 Firebase 기본 페이지에서 새 비밀번호를 설정합니다.
 3. 앱으로 돌아와 **로그인으로 돌아가기**를 누르고 새 비밀번호로 로그인합니다. 자동 로그인/자동 앱 복귀는 제공하지 않습니다.
 
-안내는 메일 요청 처리 결과이며 실제 수신·비밀번호 변경 완료를 확인한 표시가 아닙니다. 완료/요청 제한 뒤 같은 로그인 화면 수명에서는60초 뒤 다시 요청할 수 있습니다. SQLite 여행·사진·체크·점검 기록은 바뀌지 않습니다. 실제 클라우드 메일 수신·템플릿/보호 설정은 아직 미검증이며 [구현·검증 범위](docs/PASSWORD_RESET_STATUS.md)를 참조하세요. 6종 사진 품질 시험은 계속 보류합니다.
+안내는 메일 요청 처리 결과이며 실제 수신·비밀번호 변경 완료를 확인한 표시가 아닙니다. 완료/요청 제한 뒤 같은 로그인 화면 수명에서는60초 뒤 다시 요청할 수 있습니다. SQLite 여행·사진·체크·점검 기록은 바뀌지 않습니다. 실제 클라우드 메일 수신·템플릿/보호 설정은 아직 미검증이며 [구현·검증 범위](docs/PASSWORD_RESET_STATUS.md)를 참조하세요. 추가 사진 품질 시험은 계속 보류합니다.
 
 ## 사진·AI 점검 기록 사용
 
@@ -111,23 +113,23 @@ Firebase·SQLite·사진 입력은 네이티브 플러그인이므로 패키지 
 
 ## Firebase 실제 계정 연결
 
-1. [Firebase 콘솔](https://console.firebase.google.com/)에서 프로젝트를 만듭니다. 약관 동의는 계정 소유자가 확인합니다. 현재 로그인·수동 점검에는 Google Analytics·Firestore·결제 설정이 필요하지 않습니다. 후속 Firebase AI Logic은 별도 API/보안 설정과 제공자·모델별 이용 자격/비용 확인이 필요합니다.
-2. 프로젝트의 **Authentication → 시작하기 → 로그인 방법**에서 **이메일/비밀번호**를 활성화하고 저장합니다. 이메일 링크 로그인은 이번 범위가 아닙니다.
-3. 프로젝트 설정에서 Android 앱을 등록합니다. 패키지 이름은 **`com.example.chaenggyeotshot`**입니다. 이메일 인증에는 SHA 인증서 등록이 필수가 아닙니다.
-4. 해당 Android 앱의 **google-services.json**을 다운로드합니다. 다음 도구가 필요한 클라이언트 값만 `firebase.local.json`으로 변환합니다.
+1. [Firebase 콘솔](https://console.firebase.google.com/)의 기존 프로젝트 **chaenggyeotshot**을 사용합니다. 현재 연결을 위해 새 프로젝트를 만들지 않습니다.
+2. **Authentication → 로그인 방법**에서 이메일/비밀번호 사용 상태를 확인합니다. 이메일 링크 로그인은 이번 범위가 아닙니다.
+3. 프로젝트 설정의 기존 Android 앱 패키지 **`com.example.chaenggyeotshot`**을 확인합니다. Authentication·App Check·AI Logic 설정의 역할은 [최신 연결 안내](docs/FIREBASE_AI_SETUP.md)를 참조하세요.
+4. 기존 `firebase.local.json`이 있으면 그대로 사용합니다. 새 개발 환경에 설정이 없을 때만 본인 프로젝트의 Android **google-services.json**과 아래 변환 도구로 네 클라이언트 값을 준비합니다. 이미 연결된 파일을 임의로 덮어쓰지 않습니다.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tool\configure_firebase.ps1 -GoogleServicesJson "$env:USERPROFILE\Downloads\google-services.json"
-flutter run --dart-define-from-file=firebase.local.json
+flutter build apk --debug --target=lib/main.dart --dart-define-from-file=firebase.local.json --dart-define=ENABLE_FIREBASE_AI=false --dart-define=USE_AUTH_EMULATOR=false
 ```
 
-이 앱은 `Firebase.initializeApp(options: ...)`에 값을 직접 전달하므로 Google Services Gradle 플러그인을 추가할 필요가 없습니다. `firebase.example.json`은 필드 형식만 보여주는 빈 예제입니다. Android Studio 실행 구성의 **Additional run args**에도 `--dart-define-from-file=firebase.local.json`을 입력합니다.
+이 앱은 `Firebase.initializeApp(options: ...)`에 값을 직접 전달하므로 Google Services Gradle 플러그인을 추가할 필요가 없습니다. `firebase.example.json`은 필드 형식만 보여주는 빈 예제입니다. Android Studio의 **Additional run args**는 같은 Firebase/AI 설정을 받지만 위 빌드는 설치하지 않습니다. 기존 자료가 있는 기기는 [제거 없는 업데이트 경로](docs/FIREBASE_AI_SETUP.md#데이터가-있는-기기-업데이트)를 사용합니다. 설치 실패 시 `flutter run`/자동 시험의 제거·재설치 경로로 우회하지 않습니다.
 
 `firebase.local.json`과 원본 설정 파일은 Git에서 제외했습니다. 이 값은 Firebase 앱 식별용 클라이언트 설정입니다. 서비스 계정 개인 키·관리자 자격 증명·실제 사용자 비밀번호를 넣지 않습니다. 비밀번호의 검증과 인증 상태 보존은 Firebase SDK에 맡기며 SQLite에는 비밀번호를 저장하지 않습니다.
 
 ## Firebase 프로젝트 없이 개발용 인증 시험
 
-Firebase Auth Emulator는 실제 서비스와 분리된 개발용 계정만 사용합니다. Android Studio의 가상 휴대폰과는 별개의 인증 시험 도구입니다.
+Firebase Auth Emulator는 실제 서비스와 분리된 개발용 계정만 사용합니다. Android Studio의 가상 휴대폰과는 별개의 인증 시험 도구입니다. 아래는 별도 시험 공간을 준비한 뒤의 안내이며 이번 문서 정리에서 서비스를 실행하지 않았습니다. 이 모드도 앱의 일반 SQLite 경로를 사용하므로 로그인 계정 변경만으로 파일이 격리됐다고 가정하지 않습니다.
 
 PC에 Node.js와 Android 실행 환경을 준비한 뒤 터미널을 두 개 엽니다.
 
@@ -137,15 +139,14 @@ npx --yes firebase-tools emulators:start --only auth --project demo-chaenggyeots
 ```
 
 ```powershell
-# 터미널 2: Android 가상 기기에서 앱 실행
-flutter run --dart-define=USE_AUTH_EMULATOR=true
+# 터미널 2: Android 가상 기기용 일반 debug APK 빌드
+flutter build apk --debug --target=lib/main.dart --dart-define=USE_AUTH_EMULATOR=true --dart-define=ENABLE_FIREBASE_AI=false
 ```
 
-기본 인증 주소는 Android 에뮬레이터에서 PC를 가리키는 `10.0.2.2:9099`입니다. 실제 USB 휴대폰에서는 다음과 같이 연결합니다.
+위 빌드는 설치하지 않습니다. 검증한 APK는 [자료 보존 업데이트 경로](docs/FIREBASE_AI_SETUP.md#데이터가-있는-기기-업데이트)로만 반영합니다. 기본 인증 주소는 Android 에뮬레이터에서 PC를 가리키는 `10.0.2.2:9099`입니다. 실제 USB 휴대폰 시험을 따로 승인하고 기기 ID를 확인했다면 해당 기기에만 `adb -s <확인한 기기 ID> reverse tcp:9099 tcp:9099`를 설정하고 아래 호스트 값으로 빌드할 수 있습니다. 꺾쇠 값은 설명용이며 그대로 실행하지 않습니다.
 
 ```powershell
-adb reverse tcp:9099 tcp:9099
-flutter run --dart-define=USE_AUTH_EMULATOR=true --dart-define=AUTH_EMULATOR_HOST=127.0.0.1
+flutter build apk --debug --target=lib/main.dart --dart-define=USE_AUTH_EMULATOR=true --dart-define=AUTH_EMULATOR_HOST=127.0.0.1 --dart-define=ENABLE_FIREBASE_AI=false
 ```
 
 이 모드는 debug 빌드에서만 허용합니다. 개발용 인증 서비스 재시작 시 계정이 사라질 수 있으므로 실제 계정이나 보존이 필요한 여행 자료를 시험에 사용하지 않습니다. 기본 `firebase.json`은 PC의 로컬 연결만 수신합니다.
