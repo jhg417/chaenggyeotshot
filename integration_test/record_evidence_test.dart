@@ -24,6 +24,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../test/support/analysis_fixture.dart';
+import '../test/support/pre_importance_snapshot.dart';
 
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -65,7 +66,9 @@ Future<List<Object>> _all(Database db) async => [
   ))
     [
       row['name'],
-      await db.rawQuery('SELECT * FROM "${row['name']}" ORDER BY rowid'),
+      beforeImportanceRows(
+        await db.rawQuery('SELECT * FROM "${row['name']}" ORDER BY rowid'),
+      ),
     ],
 ];
 
@@ -115,7 +118,7 @@ void main() {
       );
       try {
         db = await openDatabase(file);
-        expect(await db.getVersion(), 10);
+        expect(await db.getVersion(), tripDatabaseVersion);
         final after = await _all(db);
         for (final table in before) {
           final expected = table as List<Object?>;
@@ -131,7 +134,9 @@ void main() {
         );
         for (final old in oldSchema) {
           expect(
-            schema.any((row) => jsonEncode(row) == jsonEncode(old)),
+            schema.any(
+              (row) => jsonEncode(beforeImportanceDdl(row)) == jsonEncode(old),
+            ),
             isTrue,
           );
         }
@@ -328,7 +333,15 @@ void main() {
         await tester.tap(find.text('기록 보기'));
         await _until(tester, () => find.text('점검 기록 상세').evaluate().isNotEmpty);
         await tester.pumpAndSettle();
-        expect(find.textContaining('저장 당시 상태'), findsOneWidget);
+        expect(find.textContaining('저장 당시의 점검 상태'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('record-evidence-shortcut')));
+        await _until(
+          tester,
+          () => find
+              .byKey(const Key('record-photo-enlarge'))
+              .evaluate()
+              .isNotEmpty,
+        );
         final enlarge = find.byKey(const Key('record-photo-enlarge'));
         await tester.scrollUntilVisible(
           enlarge,
@@ -338,10 +351,13 @@ void main() {
         await Scrollable.ensureVisible(tester.element(enlarge), alignment: .5);
         await tester.pumpAndSettle();
         await tester.tap(enlarge);
-        await _until(tester, () => find.text('기록 당시 사진').evaluate().isNotEmpty);
+        await _until(
+          tester,
+          () => find.text('기록 당시 사진 1').evaluate().isNotEmpty,
+        );
         await tester.pumpAndSettle();
         expect(find.byType(InteractiveViewer), findsOneWidget);
-        await tester.pageBack();
+        await tester.tap(find.byTooltip('뒤로'));
         await tester.pumpAndSettle();
         final verdict = find.text('사진 판정: 판단 불확실');
         await tester.scrollUntilVisible(

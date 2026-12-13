@@ -362,7 +362,7 @@ class _DiscoveryReviewDialogState extends State<DiscoveryReviewDialog> {
                         Text('출발 · 사진 추가: $photoTime'),
                         const SizedBox(height: 8),
                         const Text(
-                          '시험용 후보6종의 초안이에요. 소유 여부·필요 수량을 확인해주세요. 추가해도 직접 완료 체크는 바뀌지 않아요.',
+                          '사진에서 찾은 준비물 후보예요. 소유 여부·필요 수량을 확인해주세요. 추가해도 직접 완료 체크는 바뀌지 않아요.',
                         ),
                         const SizedBox(height: 8),
                         if (_drafts.isEmpty)

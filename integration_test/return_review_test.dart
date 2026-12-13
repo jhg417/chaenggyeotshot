@@ -94,9 +94,12 @@ void main() {
         await _until(tester, () => find.text('기존 제주 여행').evaluate().isNotEmpty);
         await tester.pumpAndSettle();
         await tester.tap(find.text('기존 제주 여행'));
-        await _until(tester, () => find.text('복귀').evaluate().isNotEmpty);
+        await _until(
+          tester,
+          () => find.byKey(const Key('stage-return')).evaluate().isNotEmpty,
+        );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('복귀'));
+        await tester.tap(find.byKey(const Key('stage-return')));
         await tester.pumpAndSettle();
         final start = find.byKey(const Key('analysis-start-returning'));
         await tester.scrollUntilVisible(
@@ -157,7 +160,7 @@ void main() {
         expect(await db.query('stage_photos', orderBy: 'photo_id'), oldPhotos);
         expect(await db.query('inspection_records', orderBy: 'id'), oldRecords);
         expect(await db.query('inspection_record_items'), oldRecordItems);
-        expect(await db.getVersion(), 10);
+        expect(await db.getVersion(), tripDatabaseVersion);
         await tester.pumpWidget(const SizedBox.shrink());
         await repo.close();
         repo = await SqliteTripRepository.open(databasePath: file);

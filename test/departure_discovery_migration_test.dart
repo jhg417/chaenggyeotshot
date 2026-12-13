@@ -1,3 +1,5 @@
+import 'support/pre_importance_snapshot.dart';
+
 import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 
 import 'dart:io';
@@ -120,7 +122,7 @@ void main() {
         );
         try {
           db = await databaseFactoryFfi.openDatabase(file);
-          expect(await db.getVersion(), 10);
+          expect(await db.getVersion(), tripDatabaseVersion);
           for (final entry in before.entries) {
             final after = await db.rawQuery(
               'SELECT * FROM ${entry.key} ORDER BY 1,2',
@@ -147,7 +149,7 @@ void main() {
             if (version < 3 && row['name'] == 'packing_items') {
               continue;
             }
-            expect(after, row);
+            expect(beforeImportanceDdl(after), row);
           }
           expect(
             await db.query(

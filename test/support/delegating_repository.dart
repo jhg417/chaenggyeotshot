@@ -4,6 +4,20 @@ import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
 class DelegatingRepository implements TripRepository {
   @override
+  Future<PackingItem> setImportant(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool important, {
+    required bool Function() isCurrent,
+  }) => inner.setImportant(
+    ownerId,
+    tripId,
+    itemId,
+    important,
+    isCurrent: isCurrent,
+  );
+  @override
   Future<InspectionRecordDetail> saveInspectionRecord(
     String ownerId,
     int tripId,

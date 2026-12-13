@@ -1,3 +1,5 @@
+import 'pre_importance_snapshot.dart';
+
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -14,10 +16,16 @@ const originalTables = [
 
 Future<List<Object>> originalValues(Database db) async => [
   for (final table in originalTables)
-    await db.rawQuery('SELECT * FROM $table ORDER BY 1,2'),
+    beforeImportanceRows(
+      await db.rawQuery('SELECT * FROM $table ORDER BY 1,2'),
+    ),
 ];
 
-Future<void> createAnalysisV5(String file, {DatabaseFactory? factory}) async {
+Future<void> createAnalysisV5(
+  String file, {
+  DatabaseFactory? factory,
+  int photoByteLength = 10,
+}) async {
   final selectedFactory = factory ?? databaseFactoryFfi;
   await createReturningDatabase(selectedFactory, file);
   final db = await selectedFactory.openDatabase(
@@ -68,7 +76,7 @@ Future<void> createAnalysisV5(String file, {DatabaseFactory? factory}) async {
       'added_at_utc_ms': 1000,
       'utc_offset_minutes': 540,
       'mime_type': 'image/png',
-      'byte_length': 10,
+      'byte_length': photoByteLength,
       'width': 1,
       'height': 1,
     });

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
+    <meta name="robots" content="noindex, nofollow">
+    <title>챙겼샷 동행 초대</title>
+    <link rel="stylesheet" href="/invite/invite.css">
+    <script src="/invite/copy-link.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>챙겼샷 동행 초대</h1>
+      <p>챙겼샷 Android 앱에서 초대를 확인할 수 있어요.</p>
+      <ol>
+        <li>챙겼샷 앱을 설치하고 로그인하세요.</li>
+        <li>받은 메시지에서 초대 링크를 다시 여세요.</li>
+        <li>브라우저가 열리면 링크를 복사하세요. 앱에서 ‘내 여행’ → ‘함께 챙기는 여행’ → ‘초대 링크 입력’을 차례로 눌러 붙여넣으세요.</li>
+      </ol>
+      <button type="button" hidden id="copy-invitation">초대 링크 복사</button>
+      <p id="copy-feedback" role="status"></p>
+      <input aria-label="복사할 초대 링크" autocomplete="off" readonly hidden id="copy-manually">
+    </main>
+  </body>
+</html>

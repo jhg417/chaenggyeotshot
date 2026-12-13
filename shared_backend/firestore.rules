@@ -1,0 +1,212 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function user() { return request.auth.uid; }
+    function root(l) { return /databases/$(database)/documents/sharedLists/$(l); }
+    function seat(l,u) { return /databases/$(database)/documents/sharedLists/$(l)/members/$(u); }
+    function entry(l,u) { return /databases/$(database)/documents/sharedUsers/$(u)/lists/$(l); }
+    function invite(k) { return /databases/$(database)/documents/sharedInvites/$(k); }
+    function registry(l) { return /databases/$(database)/documents/sharedLists/$(l)/ownerPrivate/invites; }
+    function text(s) { return s is string && s.size() <= 120 && s.matches('(?s).*\\S.*'); }
+    function hash(k) { return k is string && k.matches('[a-f0-9]{64}'); }
+    function owner(l) {
+      return signed() && get(root(l)).data.active && get(root(l)).data.ownerUid == user();
+    }
+    function member(l) {
+      return signed() && get(root(l)).data.active && get(seat(l,user())).data.active;
+    }
+    function changes(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+    function validTime(d) {
+      return request.time < d.createdAt + duration.value(48,'h');
+    }
+    function registered(l,k) { return k in get(registry(l)).data.digests; }
+    function joining(l,u) {
+      let before = get(root(l)).data;
+      let after = getAfter(root(l)).data;
+      return before.active && after.active && after.lastMember == u
+        && !(u in before.memberIds) && after.memberIds == before.memberIds.concat([u])
+        && after.memberCount == before.memberCount+1 && after.memberCount <= 8;
+    }
+    function releasing(l,u) {
+      let before = get(root(l)).data;
+      let after = getAfter(root(l)).data;
+      return before.active && before.ownerUid != u && (user() == u || before.ownerUid == user())
+        && after.lastMember == u && u in before.memberIds
+        && after.memberIds == before.memberIds.removeAll([u])
+        && after.memberCount == before.memberCount-1;
+    }
+    function closing(l) { return owner(l) && getAfter(root(l)).data.active == false; }
+
+    // The only pre-join read is an exact capability lookup. No address book,
+    // invite enumeration, raw token storage, or access to items via a link.
+    match /sharedInvites/{k} {
+      function readable(d) {
+        return get(root(d.listId)).data.active && validTime(d)
+          && ((d.status == 'open' && registered(d.listId,k)) ||
+              (d.status == 'used' && d.usedBy == user()
+                && get(seat(d.listId,user())).data.generation == k));
+      }
+      function issue(d) {
+        return hash(k) && d.keys().hasOnly(['listId','inviteId','createdAt','status','name'])
+          && d.status == 'open' && d.createdAt == request.time
+          && d.inviteId.matches('[A-Za-z0-9_-]{22}') && owner(d.listId)
+          && get(root(d.listId)).data.memberCount < 8
+          && d.name == get(root(d.listId)).data.name
+          && k in getAfter(registry(d.listId)).data.digests;
+      }
+      function consume(l,d) {
+        return changes(['status','usedBy','usedGeneration']) && d.status == 'used'
+          && d.usedBy == user() && d.usedGeneration == k && validTime(resource.data)
+          && registered(l,k) && joining(l,user()) && !exists(seat(l,user()))
+          && getAfter(seat(l,user())).data.generation == k;
+      }
+      allow get: if signed() && (owner(resource.data.listId) || readable(resource.data));
+      allow create: if signed() && issue(request.resource.data);
+      allow update: if signed() && resource.data.status == 'open' &&
+        ((changes(['status']) && request.resource.data.status == 'revoked' && owner(resource.data.listId))
+          || consume(resource.data.listId,request.resource.data));
+      // Scrub expired/closed capabilities but never let their digests be issued again.
+      allow update: if signed() && request.resource.data == {'status':'retired'}
+        && owner(resource.data.listId)
+        && (closing(resource.data.listId) || resource.data.status != 'open' || !validTime(resource.data));
+    }
+
+    match /sharedUsers/{u}/lists/{l} {
+      allow get, list: if signed() && user() == u;
+      allow create: if signed() && user() == u && !exists(seat(l,u))
+        && request.resource.data.keys().hasOnly(['role','name','generation','active'])
+        && request.resource.data.name == getAfter(root(l)).data.name
+        && request.resource.data.active == true
+        && request.resource.data.role == getAfter(seat(l,u)).data.role
+        && request.resource.data.generation == getAfter(seat(l,u)).data.generation;
+      allow delete: if signed() && (closing(l) || (releasing(l,u) && !existsAfter(seat(l,u))));
+    }
+    match /sharedUsers/{u}/limits/publish {
+      function allowed(d) {
+        return d.keys().hasOnly(['listId','start','count']) && d.count is int
+          && d.listId.matches('[a-zA-Z0-9]{20}') && !exists(root(d.listId))
+          && getAfter(root(d.listId)).data.ownerUid == u
+          && ((resource == null || request.time >= resource.data.start + duration.value(15,'m'))
+              ? d.start == request.time && d.count == 1
+              : d.start == resource.data.start && d.count == resource.data.count+1 && d.count <= 6);
+      }
+      allow get: if signed() && user() == u;
+      allow create, update: if signed() && user() == u && allowed(request.resource.data);
+    }
+    match /sharedUsers/{u}/receipts/{key} {
+      allow get: if signed() && user() == u;
+      allow create: if signed() && user() == u && hash(key)
+        && request.resource.data.keys().hasOnly(['createdAt','hash','result'])
+        && request.resource.data.createdAt == request.time && hash(request.resource.data.hash)
+        && request.resource.data.result is map
+        && request.resource.data.result.keys().hasOnly(['listId','itemId','checked','revision'])
+        && request.resource.data.result.get('listId','').matches('[A-Za-z0-9_-]{0,100}')
+        && request.resource.data.result.get('itemId','').matches('[A-Za-z0-9_-]{0,100}')
+        && request.resource.data.result.get('checked',false) is bool
+        && request.resource.data.result.get('revision',0) is int;
+    }
+
+    match /sharedLists/{l} {
+      function validItems(d) {
+        return d.itemIds is list && d.itemCount is int && d.itemCount == d.itemIds.size()
+          && d.itemCount <= 100 && d.itemIds.toSet().size() == d.itemCount;
+      }
+      function publish(d) {
+        return l.matches('[a-zA-Z0-9]{20}') && d.ownerUid == user() && d.active == true
+          && d.keys().hasOnly(['name','ownerUid','active','memberIds','memberCount',
+             'itemIds','itemCount','nextPosition','createdAt'])
+          && text(d.name) && d.createdAt == request.time && validItems(d)
+          && d.nextPosition == d.itemCount && d.memberIds == [user()] && d.memberCount == 1
+          && getAfter(seat(l,user())).data.role == 'owner'
+          && getAfter(/databases/$(database)/documents/sharedUsers/$(user())/limits/publish).data.listId == l;
+      }
+      function membership(d) {
+        let u = d.lastMember;
+        return changes(['lastMember','memberCount','memberIds']) && u is string
+          && ((user() == u && joining(l,u) && !exists(seat(l,u)) && existsAfter(seat(l,u)))
+              || (releasing(l,u) && exists(seat(l,u)) && !existsAfter(seat(l,u))));
+      }
+      function itemDelta(d) {
+        let key = d.lastItem;
+        let item = /databases/$(database)/documents/sharedLists/$(l)/items/$(key);
+        let old = resource.data;
+        return key.matches('[A-Za-z0-9]{20}') && validItems(d)
+          && ((d.itemIds == old.itemIds.concat([key]) && d.nextPosition == old.nextPosition+1
+              && !exists(item) && existsAfter(item))
+            || (key in old.itemIds && d.itemIds == old.itemIds.removeAll([key])
+              && d.nextPosition == old.nextPosition && exists(item) && !existsAfter(item)));
+      }
+      function edit(d) {
+        return owner(l) && (
+          (d.active == false && d.keys().hasOnly(['active','closedAt']) && d.closedAt == request.time)
+          || (changes(['itemIds','itemCount','nextPosition','lastItem']) && itemDelta(d)));
+      }
+      allow get: if member(l);
+      allow create: if signed() && publish(request.resource.data);
+      allow update: if signed() && resource.data.active &&
+        (edit(request.resource.data) || membership(request.resource.data));
+
+      match /ownerPrivate/invites {
+        allow get: if owner(l);
+        allow create, update: if owner(l) && request.resource.data.keys().hasOnly(['digests'])
+          && request.resource.data.digests is list && request.resource.data.digests.size() <= 7;
+        allow delete: if closing(l);
+      }
+      match /members/{u} {
+        function guest(k) {
+          let d = get(invite(k)).data;
+          let result = getAfter(invite(k)).data;
+          return d.listId == l && d.status == 'open' && result.status == 'used'
+            && result.usedBy == u && result.usedGeneration == k && joining(l,u);
+        }
+        function enrol(d) {
+          return d.keys().hasOnly(['active','role','generation']) && d.active == true
+            && !exists(entry(l,u)) && existsAfter(entry(l,u))
+            && ((d.role == 'owner' && !exists(root(l)) && getAfter(root(l)).data.ownerUid == u
+                && d.generation.matches('[A-Za-z0-9_-]{32}'))
+              || (d.role == 'member' && hash(d.generation) && guest(d.generation)));
+        }
+        allow get, list: if member(l);
+        allow create: if signed() && user() == u && enrol(request.resource.data);
+        allow delete: if signed() && (closing(l) || (releasing(l,u) && !existsAfter(entry(l,u))));
+      }
+      match /items/{i} {
+        function fields(d) {
+          return text(d.name) && d.quantity is int && d.quantity > 0
+            && d.category in ['unclassified','documents','clothing','toiletries','electronics','other']
+            && d.returnOnly is bool && d.returnTarget is bool;
+        }
+        function initial(d) {
+          let state = getAfter(root(l)).data;
+          return state.active && state.ownerUid == user() && i.matches('[A-Za-z0-9]{20}')
+            && i in state.itemIds && d.keys().hasOnly(['name','quantity','category','returnTarget',
+              'returnOnly','position','departureChecked','returnChecked','departureRevision','returnRevision'])
+            && fields(d) && d.departureChecked is bool && d.returnChecked is bool
+            && d.departureRevision == 0 && d.returnRevision == 0
+            && d.position is int && d.position >= 0 && d.position < state.nextPosition
+            && (!exists(root(l)) || (!d.departureChecked && !d.returnChecked && d.position == get(root(l)).data.nextPosition));
+        }
+        function details(d,old) {
+          return owner(l) && changes(['name','quantity','category','returnTarget','returnOnly',
+              'departureRevision','returnRevision']) && fields(d)
+            && d.departureRevision == old.departureRevision + (d.returnOnly == old.returnOnly ? 0 : 1)
+            && d.returnRevision == old.returnRevision + (d.returnTarget == old.returnTarget ? 0 : 1);
+        }
+        function check(d,old) {
+          return d.writer == user() && d.generation == get(seat(l,user())).data.generation
+            && ((!old.returnOnly && changes(['departureChecked','departureRevision','writer','generation'])
+                  && d.departureChecked == !old.departureChecked && d.departureRevision == old.departureRevision+1)
+              || (old.returnTarget && changes(['returnChecked','returnRevision','writer','generation'])
+                  && d.returnChecked == !old.returnChecked && d.returnRevision == old.returnRevision+1));
+        }
+        allow get, list: if member(l);
+        allow create: if signed() && initial(request.resource.data);
+        allow update: if member(l) && (details(request.resource.data,resource.data) || check(request.resource.data,resource.data));
+        allow delete: if owner(l) && (!getAfter(root(l)).data.active || !(i in getAfter(root(l)).data.itemIds));
+      }
+    }
+  }
+}

@@ -56,7 +56,7 @@ void main() {
   test(
     'v7 migration is add only and preserves old rows ddl and sequence',
     () async {
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), tripDatabaseVersion);
       expect(await db.query('departure_discovery_batches'), isEmpty);
       expect(await db.query('departure_discovery_kinds'), isEmpty);
       expect((await repo.listItems('alice', 41)).length, 3);

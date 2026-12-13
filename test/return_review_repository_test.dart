@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 
 import 'package:chaenggyeotshot/features/analysis/analysis_models.dart';
+import 'package:chaenggyeotshot/features/bundles/bundle_models.dart';
+import 'package:chaenggyeotshot/features/open_items/open_models.dart';
 import 'package:chaenggyeotshot/features/trips/return_review_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
@@ -132,7 +134,7 @@ void main() {
         Map.of(originalItems[i] as Map)..remove('return_checked'),
       );
     }
-    expect(await db.getVersion(), 10);
+    expect(await db.getVersion(), tripDatabaseVersion);
   });
 
   test('late lifecycle invalidation rolls back every changed check', () async {
@@ -241,6 +243,53 @@ void main() {
       apply(next, choices(next)),
       throwsA(isA<ReturnReviewStaleException>()),
     );
+  });
+
+  test('verdict refresh permits only the saved verdict and original check baseline', () async {
+    const stage = ChecklistStage.returning;
+    await repo.saveOpenProfile('alice', 41, 81, '칫솔');
+    final request = await repo.beginOpenAnalysis(
+      'alice',
+      41,
+      stage,
+      'return-review-owned-verdict',
+      BundlePurpose.comparison,
+      itemIds: [81],
+    );
+    await repo.publishOpenAnalysis(
+      request,
+      OpenAnalysisResponse(
+        purpose: BundlePurpose.comparison,
+        photoFindings: {
+          'P1': {'T1': const AnalysisFinding(AnalysisVerdict.seen, '칫솔이 보임')},
+        },
+      ),
+      isCurrent: () => true,
+    );
+    final before = await review();
+    final original = before.openAnalysis!.results[81]!;
+    await repo.setOpenVerdict(
+      'alice',
+      41,
+      stage,
+      original,
+      AnalysisVerdict.uncertain,
+      isCurrent: () => true,
+    );
+    final next = await review();
+    final saved = next.openAnalysis!.results[81]!;
+    expect(before.acceptsSavedVerdict(next, saved), isTrue);
+    expect(before.acceptsSavedVerdict(next, original), isFalse);
+    await expectLater(
+      apply(before, choices(before)),
+      throwsA(isA<ReturnReviewStaleException>()),
+    );
+    final item = next.items.firstWhere((item) => item.id == 81);
+    await repo.setReturnChecked('alice', 41, 81, !item.returnChecked);
+    expect(before.acceptsSavedVerdict(await review(), saved), isFalse);
+    await repo.setReturnChecked('alice', 41, 81, item.returnChecked);
+    await repo.setReturnTarget('alice', 41, 84, false);
+    expect(before.acceptsSavedVerdict(await review(), saved), isFalse);
   });
 
   test(

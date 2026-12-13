@@ -23,18 +23,21 @@ import 'package:chaenggyeotshot/theme/app_theme.dart';
 
 import '../test/support/analysis_fixture.dart';
 import '../test/support/open_v9_fixture.dart';
+import '../test/support/pre_importance_snapshot.dart';
 
 Future<Map<String, Object?>> _snapshot(Database db) async {
   final names = (await db.rawQuery(
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
   )).map((r) => r['name'] as String);
   return {
-    'schema': await db.rawQuery(
+    'schema': (await db.rawQuery(
       "SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
-    ),
+    )).map(beforeImportanceDdl).toList(),
     'rows': {
       for (final name in names)
-        name: await db.rawQuery('SELECT * FROM "$name" ORDER BY rowid'),
+        name: beforeImportanceRows(
+          await db.rawQuery('SELECT * FROM "$name" ORDER BY rowid'),
+        ),
     },
     'sequences': await db.rawQuery(
       'SELECT * FROM sqlite_sequence ORDER BY name',
@@ -45,7 +48,7 @@ Future<Map<String, Object?>> _snapshot(Database db) async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
-    'native v9 to v10 preserves all23 old tables and adds8 empty tables',
+    'native v9 upgrade preserves all old tables and adds empty tables',
     (t) async {
       final dir = await Directory.systemTemp.createTemp(
         'open-native-migration-',
@@ -69,7 +72,7 @@ void main() {
         repo = await SqliteTripRepository.open(databasePath: file);
         db = await databaseFactory.openDatabase(file);
         final after = await _snapshot(db);
-        expect(await db.getVersion(), 10);
+        expect(await db.getVersion(), tripDatabaseVersion);
         final oldRows = before['rows'] as Map, newRows = after['rows'] as Map;
         for (final name in oldRows.keys) {
           expect(
@@ -87,7 +90,7 @@ void main() {
         );
         expect(jsonEncode(after['sequences']), jsonEncode(before['sequences']));
         final added = newRows.keys.toSet().difference(oldRows.keys.toSet());
-        expect(added.length, 8);
+        expect(added.length, 11);
         for (final name in added) {
           expect(newRows[name], isEmpty);
         }

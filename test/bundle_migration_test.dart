@@ -1,3 +1,5 @@
+import 'support/pre_importance_snapshot.dart';
+
 import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 
 import 'dart:io';
@@ -9,6 +11,9 @@ import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 import 'support/analysis_fixture.dart';
 
 const newBundleTables = [
+  'travel_chat_turns',
+  'trip_import_receipts',
+  'trip_covers',
   'photo_sets',
   'photo_set_members',
   'pending_photo_set_request',
@@ -45,7 +50,7 @@ void main() {
       onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
     ),
   );
-  test('v8 to v10 adds exactly seventeen empty tables and preserves all original values DDL indices sequences', () async {
+  test('v8 upgrade adds empty tables and preserves original values DDL indices sequences', () async {
     var db = await v8();
     await db.execute('CREATE TABLE android_metadata (locale TEXT)');
     await db.insert('android_metadata', {'locale': 'ko_KR'});
@@ -128,15 +133,22 @@ void main() {
     );
     try {
       db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), tripDatabaseVersion);
       for (final table in tables) {
-        expect(await db.query(table), before[table], reason: table);
+        expect(
+          beforeImportanceRows(await db.query(table)),
+          before[table],
+          reason: table,
+        );
       }
       final after = await db.rawQuery(
         "SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
       );
       expect(
-        after.where((r) => ddl.any((old) => old['name'] == r['name'])).toList(),
+        after
+            .where((r) => ddl.any((old) => old['name'] == r['name']))
+            .map(beforeImportanceDdl)
+            .toList(),
         ddl,
       );
       expect(await db.query('sqlite_sequence', orderBy: 'name'), sequence);

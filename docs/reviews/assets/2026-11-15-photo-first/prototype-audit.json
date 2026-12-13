@@ -1,0 +1,285 @@
+{
+  "kind": "prototype-audit",
+  "complete": true,
+  "results": [
+    {
+      "name": "Home explains photo purpose",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Home opens existing trip, no photo or analysis start",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Return-only item excluded from departure",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Departure check remains independent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Check failure retains prior check",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Return photo entry visible above items",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Return draft starts with saved checks",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Cancel bulk check preserves current checks",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Bulk check changes return only",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Photo selection does not save or reorder",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Portrait whole-image ratio preserved",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "One photo has no duplicate selector strip",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Photo save only stops at checklist",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Photo save precedes explicit consent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Consent cancel retains saved photos",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Management route offers save without analysis action",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Editor cancel retains confirmed photos",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Photo failure retains draft and prior confirmed set",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Removing all photos needs explicit confirmation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Zero-photo draft has no fake image or analysis action",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Saved zero-photo set displays no fake photo",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Selected default quantity one is unconfirmed",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Unselected duplicate omits quantity controls",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Reselection restores quantity and independent confirmation draft",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Quantity edits clear confirmation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Evidence opens matching analysis photo",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Evidence round trip preserves draft and scroll",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Duplicate requires separate explicit consent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Candidate failure retains all input and consents",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Candidate batch adds both checks incomplete and old rows unchanged",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Edited same name triggers duplicate consent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Explicit review cancel discards unsaved edit draft",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Normal consent shows mandatory notice before target details",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Comparison name save failure retains text and focus",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Required provider/privacy/quantity/cancel info available",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Layout home/normal: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":410,\"appHeight\":774,\"bodyHeight\":645,\"fits\":true,\"reachable\":true,\"scrollingRegions\":0}"
+    },
+    {
+      "name": "Layout departure/normal: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":410,\"appHeight\":774,\"bodyHeight\":597,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout returning/normal: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":410,\"appHeight\":774,\"bodyHeight\":597,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout photos/normal: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":410,\"appHeight\":774,\"bodyHeight\":564,\"fits\":true,\"reachable\":true,\"scrollingRegions\":0}"
+    },
+    {
+      "name": "Layout candidates/normal: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":410,\"appHeight\":774,\"bodyHeight\":616,\"fits\":true,\"reachable\":true,\"scrollingRegions\":0}"
+    },
+    {
+      "name": "Layout consent/normal: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":410,\"appHeight\":774,\"bodyHeight\":616,\"fits\":true,\"reachable\":true,\"scrollingRegions\":0}"
+    },
+    {
+      "name": "Layout home/large: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":734,\"bodyHeight\":582,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout departure/large: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":734,\"bodyHeight\":380,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout returning/large: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":734,\"bodyHeight\":380,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout photos/large: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":734,\"bodyHeight\":466,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout candidates/large: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":734,\"bodyHeight\":500,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout consent/large: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":734,\"bodyHeight\":500,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout home/keyboard: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":272,\"bodyHeight\":675,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout departure/keyboard: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":272,\"bodyHeight\":1635,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout returning/keyboard: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":272,\"bodyHeight\":1960,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout photos/keyboard: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":272,\"bodyHeight\":490,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Layout candidates/keyboard: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":272,\"bodyHeight\":1048,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Keyboard focus candidates remains above sticky action",
+      "passed": true,
+      "detail": "{\"fieldTop\":269.171875,\"fieldBottom\":337.5625,\"appTop\":151,\"footerTop\":345.40625}"
+    },
+    {
+      "name": "Layout consent/keyboard: no horizontal overflow, action reachable, one main scroll",
+      "passed": true,
+      "detail": "{\"width\":318,\"appHeight\":272,\"bodyHeight\":1701,\"fits\":true,\"reachable\":true,\"scrollingRegions\":1}"
+    },
+    {
+      "name": "Keyboard focus consent remains above sticky action",
+      "passed": true,
+      "detail": "{\"fieldTop\":269.359375,\"fieldBottom\":337.75,\"appTop\":151,\"footerTop\":345.40625}"
+    }
+  ],
+  "passed": 55,
+  "failed": 0,
+  "app_or_ai_calls": 0,
+  "browser_errors": []
+}

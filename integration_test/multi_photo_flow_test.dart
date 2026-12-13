@@ -167,23 +167,15 @@ void main() {
       auth.changes.add(const AuthUser(id: 'u', email: 'test@example.com'));
       await until(tester, () => find.text('묶음 여행').evaluate().isNotEmpty);
       await tester.tap(find.text('묶음 여행').first);
+      final photoShortcut = find.byKey(const Key('departure-photo-shortcut'));
       await until(
         tester,
-        () =>
-            find.byKey(const Key('bundle-edit')).evaluate().isNotEmpty &&
-            tester
-                    .widget<OutlinedButton>(
-                      find.byKey(const Key('bundle-edit')),
-                    )
-                    .onPressed !=
-                null,
+        () => photos.ready && photoShortcut.evaluate().isNotEmpty,
       );
-      await Scrollable.ensureVisible(
-        tester.element(find.byKey(const Key('bundle-edit'))),
-        alignment: .5,
-      );
+      await tester.ensureVisible(photoShortcut);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('bundle-edit')));
+      expect(find.byKey(const Key('bundle-edit')), findsNothing);
+      await tester.tap(photoShortcut);
       await until(
         tester,
         () => find
@@ -200,7 +192,11 @@ void main() {
       await tester.tap(find.byKey(const Key('bundle-guide-continue')));
       await until(
         tester,
-        () => find.byKey(const Key('bundle-gallery')).evaluate().isNotEmpty,
+        () => find
+            .byKey(const Key('bundle-gallery'))
+            .hitTestable()
+            .evaluate()
+            .isNotEmpty,
       );
       await tester.tap(find.byKey(const Key('bundle-gallery')));
       await until(
@@ -242,7 +238,7 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('bundle-discovery')));
       await tester.tap(find.byKey(const Key('bundle-discovery')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('분석 시작'));
+      await tester.tap(find.text('사진 3장 보내고 분석'));
       await until(
         tester,
         () => find.byKey(const Key('bundle-apply')).evaluate().isNotEmpty,
@@ -268,9 +264,11 @@ void main() {
       );
       await until(
         tester,
-        () => tester
-            .widgetList<Text>(find.byType(Text))
-            .any((t) => t.data == '체크 자동 저장'),
+        () =>
+            tester
+                .widget<IconButton>(find.byKey(const Key('add-item')))
+                .onPressed !=
+            null,
       );
       final items = await tester.runAsync(() => repo.listItems('u', 1));
       expect(items!.single.name, '수건');
@@ -302,7 +300,11 @@ void main() {
       await tester.tap(find.byKey(const Key('bundle-guide-continue')));
       await until(
         tester,
-        () => find.byKey(const Key('bundle-gallery')).evaluate().isNotEmpty,
+        () => find
+            .byKey(const Key('bundle-gallery'))
+            .hitTestable()
+            .evaluate()
+            .isNotEmpty,
       );
       await tester.tap(find.byKey(const Key('bundle-gallery')));
       await until(
@@ -355,9 +357,11 @@ void main() {
       await tester.pumpAndSettle();
       await until(
         tester,
-        () => tester
-            .widgetList<Text>(find.byType(Text))
-            .any((t) => t.data == '체크 자동 저장'),
+        () =>
+            tester
+                .widget<IconButton>(find.byKey(const Key('add-item')))
+                .onPressed !=
+            null,
       );
       final returned = await tester.runAsync(() => repo.listItems('u', 1));
       expect(returned!.single.returnChecked, isTrue);

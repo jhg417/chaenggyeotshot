@@ -1,3 +1,5 @@
+import 'support/pre_importance_snapshot.dart';
+
 import 'dart:io';
 
 import 'package:chaenggyeotshot/features/photos/photo_models.dart';
@@ -45,8 +47,8 @@ void main() {
       await createReturningDatabase(databaseFactoryFfi, file);
       var db = await databaseFactoryFfi.openDatabase(file);
       final before = [
-        await db.query('trips', orderBy: 'id'),
-        await db.query('packing_items', orderBy: 'id'),
+        beforePlanningRows(await db.query('trips', orderBy: 'id')),
+        beforeImportanceRows(await db.query('packing_items', orderBy: 'id')),
       ];
       await db.close();
       repo = await SqliteTripRepository.open(
@@ -54,10 +56,10 @@ void main() {
         databasePath: file,
       );
       db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), tripDatabaseVersion);
       expect([
-        await db.query('trips', orderBy: 'id'),
-        await db.query('packing_items', orderBy: 'id'),
+        beforePlanningRows(await db.query('trips', orderBy: 'id')),
+        beforeImportanceRows(await db.query('packing_items', orderBy: 'id')),
       ], before);
       expect(await db.query('stage_photos'), isEmpty);
       expect(await db.query('pending_photo_request'), isEmpty);
@@ -83,8 +85,10 @@ void main() {
         );
         try {
           final db = await databaseFactoryFfi.openDatabase(legacy);
-          expect(await db.getVersion(), 10);
-          final after = await db.query('packing_items', orderBy: 'id');
+          expect(await db.getVersion(), tripDatabaseVersion);
+          final after = beforeImportanceRows(
+            await db.query('packing_items', orderBy: 'id'),
+          );
           for (var i = 0; i < before.length; i++) {
             for (final field in before[i].entries) {
               expect(after[i][field.key], field.value);
@@ -149,7 +153,7 @@ void main() {
         databasePath: file,
       );
       db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), tripDatabaseVersion);
       expect(await fourTables(db), before);
       expect(await db.query('stage_photos'), isEmpty);
       expect(await db.query('pending_photo_request'), isEmpty);
@@ -177,7 +181,7 @@ void main() {
         databasePath: file,
       );
       db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), tripDatabaseVersion);
       expect(await fourTables(db), before);
     },
     skip: savedSnapshot == null
@@ -607,8 +611,8 @@ StagePhoto photo(
 );
 
 Future<List<Object>> fourTables(Database db) async => [
-  await db.query('trips', orderBy: 'id'),
-  await db.query('packing_items', orderBy: 'id'),
+  beforePlanningRows(await db.query('trips', orderBy: 'id')),
+  beforeImportanceRows(await db.query('packing_items', orderBy: 'id')),
   await db.query('inspection_records', orderBy: 'id'),
   await db.query('inspection_record_items', orderBy: 'record_id,position'),
 ];

@@ -22,6 +22,7 @@ import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 import 'package:chaenggyeotshot/theme/app_theme.dart';
 
 import '../test/support/analysis_fixture.dart';
+import '../test/support/pre_importance_snapshot.dart';
 
 Future<List<Object?>> _snapshot(Database db) async {
   final schema = await db.rawQuery(
@@ -31,11 +32,11 @@ Future<List<Object?>> _snapshot(Database db) async {
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
   );
   return [
-    schema,
+    schema.map(beforeImportanceDdl).toList(),
     {
       for (final r in names)
-        r['name'] as String: await db.rawQuery(
-          'SELECT * FROM "${r['name']}" ORDER BY rowid',
+        r['name'] as String: beforeImportanceRows(
+          await db.rawQuery('SELECT * FROM "${r['name']}" ORDER BY rowid'),
         ),
     },
     await db.rawQuery('SELECT * FROM sqlite_sequence ORDER BY name'),
@@ -44,7 +45,7 @@ Future<List<Object?>> _snapshot(Database db) async {
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('native v8 to v10 preserves all old tables and photo bytes', (
+  testWidgets('native v8 upgrade preserves all old tables and photo bytes', (
     tester,
   ) async {
     final root = await Directory.systemTemp.createTemp(
@@ -89,7 +90,7 @@ void main() {
       final db9 = await databaseFactory.openDatabase(path);
       expect(
         (await db9.rawQuery('PRAGMA user_version')).single.values.single,
-        10,
+        tripDatabaseVersion,
       );
       final after = await _snapshot(db9);
       final oldSchema = (before[0] as List).map(jsonEncode).toSet();
@@ -107,7 +108,7 @@ void main() {
       final added = (after[1] as Map).keys.toSet().difference(
         oldTables.toSet(),
       );
-      expect(added.length, 17);
+      expect(added.length, 20);
       for (final name in added) {
         expect((after[1] as Map)[name], isEmpty);
       }

@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -7,9 +11,9 @@ import 'package:path/path.dart' as path;
 
 import 'app.dart';
 import 'features/auth/auth_gateway.dart';
+import 'features/auth/auth_brand_header.dart';
 import 'features/auth/firebase_auth_gateway.dart';
 import 'features/trips/trip_repository.dart';
-import 'theme/app_theme.dart';
 import 'features/photos/photo_coordinator.dart';
 import 'features/photos/photo_file_store.dart';
 import 'features/photos/photo_gateway.dart';
@@ -21,6 +25,8 @@ import 'features/storage/storage_failure.dart';
 import 'features/storage/storage_health.dart';
 import 'features/storage/storage_marker.dart';
 import 'features/storage/storage_widgets.dart';
+import 'features/shared_checklists/firebase_shared_gateway.dart';
+import 'features/shared_checklists/shared_gateway.dart';
 
 class _StorageStartupFailure implements Exception {
   const _StorageStartupFailure(this.health, this.hasPersistentHealth);
@@ -34,11 +40,13 @@ class _Dependencies {
     this.repository,
     this.photos,
     this.createAnalysis,
+    this.createSharedGateway,
   );
   final AuthGateway auth;
   final SqliteTripRepository repository;
   final PhotoCoordinator photos;
   final AnalysisCoordinator Function(String ownerId) createAnalysis;
+  final SharedGatewayFactory? createSharedGateway;
 }
 
 Future<_Dependencies> _initialize({
@@ -46,10 +54,34 @@ Future<_Dependencies> _initialize({
   bool recoveryCheck = false,
 }) async {
   const emulator = bool.fromEnvironment('USE_AUTH_EMULATOR');
+  const sharing = bool.fromEnvironment('ENABLE_SHARED_CHECKLISTS');
+  const sharingEmulator = bool.fromEnvironment('USE_SHARED_EMULATORS');
+  if ((sharingEmulator && !(sharing && emulator && kDebugMode)) ||
+      (sharing && emulator && !sharingEmulator)) {
+    throw StateError(
+      'Sharing emulator requires all three emulator build options.',
+    );
+  }
+  const emulatorHost = String.fromEnvironment(
+    'AUTH_EMULATOR_HOST',
+    defaultValue: '10.0.2.2',
+  );
+  if (sharingEmulator &&
+      !const {'10.0.2.2', '127.0.0.1', 'localhost'}.contains(emulatorHost)) {
+    throw StateError(
+      'Sharing emulator must use a local Android emulator host.',
+    );
+  }
   late final FirebaseApp app;
   if (emulator) {
     if (!kDebugMode) throw StateError('Auth Emulator requires debug mode.');
-    app = await Firebase.initializeApp(demoProjectId: 'demo-chaenggyeotshot');
+    app = await Firebase.initializeApp(
+      // FlutterFire's native Firestore delegate requires a default app.
+      name: sharingEmulator ? '[DEFAULT]' : null,
+      demoProjectId: sharingEmulator
+          ? 'demo-chaenggyeotshot-share'
+          : 'demo-chaenggyeotshot',
+    );
   } else {
     const apiKey = String.fromEnvironment('FIREBASE_API_KEY');
     const appId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -71,22 +103,35 @@ Future<_Dependencies> _initialize({
   }
   final auth = FirebaseAuth.instanceFor(app: app);
   if (emulator) {
-    const host = String.fromEnvironment(
-      'AUTH_EMULATOR_HOST',
-      defaultValue: '10.0.2.2',
-    );
     const port = int.fromEnvironment('AUTH_EMULATOR_PORT', defaultValue: 9099);
-    await auth.useAuthEmulator(host, port);
+    await auth.useAuthEmulator(emulatorHost, port);
   }
+  final sharedGateway = sharing
+      ? _sharingFactory(
+          app,
+          auth,
+          emulator: sharingEmulator,
+          host: emulatorHost,
+        )
+      : null;
   StorageHealth? health = storageHealth;
   var persistent = health != null;
   try {
-    final documents = await getApplicationDocumentsDirectory();
+    final personalDocuments = await getApplicationDocumentsDirectory();
+    final documents = sharingEmulator
+        ? await Directory(
+            path.join(personalDocuments.path, 'shared-checklist-demo'),
+          ).create(recursive: true)
+        : personalDocuments;
     if (health == null) {
       final support = await getApplicationSupportDirectory();
       // Resolve the platform-provided app root once (Android user-0 alias).
       // The marker store still rejects links within its storage subtree.
-      final supportRoot = await support.resolveSymbolicLinks();
+      final markerRoot = sharingEmulator
+          ? await Directory(path.join(support.path, 'shared-checklist-demo'))
+                .create(recursive: true)
+          : support;
+      final supportRoot = await markerRoot.resolveSymbolicLinks();
       health = StorageHealth(
         markerStore: FileStorageMarkerStore(
           path.join(supportRoot, 'storage', 'recovery-state.json'),
@@ -95,6 +140,9 @@ Future<_Dependencies> _initialize({
       persistent = true;
     }
     final repository = await SqliteTripRepository.open(
+      databasePath: sharingEmulator
+          ? path.join(documents.path, 'demo.db')
+          : null,
       storageHealth: health,
       recoveryCheck: recoveryCheck,
     );
@@ -117,6 +165,7 @@ Future<_Dependencies> _initialize({
         gateway: analysisGateway,
         images: StoredAnalysisImageSource(photos.files),
       ),
+      sharedGateway,
     );
   } catch (error) {
     health ??= StorageHealth();
@@ -125,6 +174,52 @@ Future<_Dependencies> _initialize({
     } catch (_) {}
     throw _StorageStartupFailure(health, persistent);
   }
+}
+
+SharedGatewayFactory _sharingFactory(
+  FirebaseApp app,
+  FirebaseAuth auth, {
+  required bool emulator,
+  required String host,
+}) {
+  const inviteHost = String.fromEnvironment(
+    'SHARED_INVITE_HOST',
+    defaultValue: 'invite.chaenggyeotshot.invalid',
+  );
+  if (!emulator && inviteHost.endsWith('.invalid')) {
+    throw StateError('Configure the verified Android App Links host first.');
+  }
+  final firestore = FirebaseFirestore.instanceFor(app: app);
+  firestore.settings = const Settings(persistenceEnabled: false);
+  Future<void>? appCheck;
+  if (emulator) {
+    firestore.useFirestoreEmulator(
+      host,
+      const int.fromEnvironment('FIRESTORE_EMULATOR_PORT', defaultValue: 8087),
+    );
+  }
+  return (ownerId, isCurrent) => FirebaseSharedGateway(
+    auth: auth,
+    db: firestore,
+    ownerId: ownerId,
+    isSessionCurrent: isCurrent,
+    address: const SharedInviteAddress(inviteHost),
+    ensureReady: emulator
+        ? null
+        : () async {
+            try {
+              await (appCheck ??= FirebaseAppCheck.instanceFor(app: app)
+                  .activate(
+                    providerAndroid: kDebugMode
+                        ? const AndroidDebugProvider()
+                        : const AndroidPlayIntegrityProvider(),
+                  ));
+            } catch (_) {
+              appCheck = null;
+              rethrow;
+            }
+          },
+  );
 }
 
 class BootstrapApp extends StatefulWidget {
@@ -146,10 +241,7 @@ class _BootstrapAppState extends State<BootstrapApp> {
         final health =
             dependencies?.repository.storageHealth ??
             (startupFailure as _StorageStartupFailure).health;
-        return MaterialApp(
-          debugShowCheckedModeBanner: false,
-          title: '챙겼샷',
-          theme: buildAppTheme(),
+        return AppShell(
           home: Scaffold(
             body: SafeArea(
               child: Center(
@@ -165,14 +257,16 @@ class _BootstrapAppState extends State<BootstrapApp> {
                         } else if (mounted) {
                           final failure =
                               startupFailure as _StorageStartupFailure;
-                          setState(
-                            () => _ready = _initialize(
-                              storageHealth: failure.hasPersistentHealth
-                                  ? health
-                                  : null,
-                              recoveryCheck: true,
-                            ),
+                          final retry = _initialize(
+                            storageHealth: failure.hasPersistentHealth
+                                ? health
+                                : null,
+                            recoveryCheck: true,
                           );
+                          setState(() {
+                            _ready = retry;
+                          });
+                          await retry;
                         }
                       },
                       onResume: () async {
@@ -194,36 +288,36 @@ class _BootstrapAppState extends State<BootstrapApp> {
           repository: dependencies.repository,
           photos: dependencies.photos,
           createAnalysis: dependencies.createAnalysis,
+          createSharedGateway: dependencies.createSharedGateway,
         );
       }
-      return MaterialApp(
-        debugShowCheckedModeBanner: false,
-        title: '챙겼샷',
-        theme: buildAppTheme(),
+      if (!snapshot.hasError) return const AppShell(home: BrandSplash());
+      return AppShell(
         home: Scaffold(
           body: SafeArea(
             child: Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: snapshot.hasError
-                    ? Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.cloud_off_outlined, size: 48),
-                          const SizedBox(height: 16),
-                          const Text(
-                            '앱을 시작하지 못했어요.\n연결 상태를 확인하고 다시 시도해주세요.',
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 16),
-                          FilledButton(
-                            onPressed: () =>
-                                setState(() => _ready = _initialize()),
-                            child: const Text('다시 시도'),
-                          ),
-                        ],
-                      )
-                    : const CircularProgressIndicator(),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.cloud_off_outlined, size: 48),
+                    const SizedBox(height: 16),
+                    const Text(
+                      '앱을 시작하지 못했어요.\n연결 상태를 확인하고 다시 시도해주세요.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() {
+                          _ready = _initialize();
+                        });
+                      },
+                      child: const Text('다시 시도'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

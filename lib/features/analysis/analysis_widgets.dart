@@ -46,7 +46,7 @@ Future<bool> _confirmTransmission(
       title: const Text('외부 사진 전송'),
       scrollable: true,
       content: Text(
-        '이 사진과 ${discovery ? '후보6종 정보' : '선택한 물품 종류'}를 Google의 AI 서비스로 보내요. 얼굴·여권·객실 번호 등 개인정보가 없는지 확인해주세요.\n\n사진 처리·보관에는 선택한 서비스의 데이터 이용 조건이 적용돼요. 분석은 실제 수납·수량·소유 여부를 보증하지 않으며 직접 체크와 별개예요.\n\n재분석하면 새로운 사용량이 발생할 수 있어요.',
+        '이 사진과 ${discovery ? '준비물 후보 정보' : '선택한 물품 종류'}를 Google의 AI 서비스로 보내요. 얼굴·여권·객실 번호 등 개인정보가 없는지 확인해주세요.\n\n사진 처리·보관에는 서비스 이용 조건이 적용돼요. 수량·소유 여부·실제 수납은 직접 확인해요. 전송 후 기다리기를 중단해도 서버 처리는 계속될 수 있어요.\n\n재분석하면 새로운 사용량이 발생할 수 있어요.',
       ),
       actions: [
         TextButton(
@@ -55,7 +55,7 @@ Future<bool> _confirmTransmission(
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('분석 시작'),
+          child: Text(discovery ? '사진 1장 보내고 분석' : '분석 시작'),
         ),
       ],
     ),
@@ -204,7 +204,13 @@ class _AnalysisSectionState extends State<AnalysisSection> {
             if (analysis.busy || analysis.hasUnsavedResult)
               TextButton(
                 onPressed: () => analysis.cancelForTrip(tripId),
-                child: const Text('분석 취소'),
+                child: Text(
+                  !analysis.hasUnsavedResult
+                      ? '결과 기다리기 중단'
+                      : analysis.busy
+                      ? '결과 저장 대기 중단'
+                      : '받은 결과 버리기',
+                ),
               ),
           ],
         ),
@@ -365,7 +371,9 @@ class _DiscoverySectionState extends State<_DiscoverySection> {
       children: [
         Text('출발 사진으로 목록 만들기', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
-        const Text('준비물이 없어도 후보6종을 찾아요. 검토한 항목만 추가하며, 수동 등록도 계속 사용할 수 있어요.'),
+        const Text(
+          '등록한 준비물이 없어도 사진에서 후보를 찾아요. 검토한 항목만 추가하며, 수동 등록도 계속 사용할 수 있어요.',
+        ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,

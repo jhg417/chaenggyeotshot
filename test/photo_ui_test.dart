@@ -136,8 +136,31 @@ void main() {
           photos: photos,
         ),
       );
-      await _until(tester, () => find.text('여행').evaluate().isNotEmpty);
-      await tester.tap(find.text('여행').first);
+      Future<void> openTrip() async {
+        // At large text sizes the center of the cover can fall on the
+        // nested trip picker. The title belongs to the cover's own action.
+        final title = find.descendant(
+          of: find.byKey(Key('trip-card-${trip.id}')),
+          matching: find.text(trip.name),
+        );
+        await _until(tester, () => title.hitTestable().evaluate().isNotEmpty);
+        await tester.tap(title);
+        await _until(
+          tester,
+          () =>
+              find.byKey(const Key('departure-progress')).evaluate().isNotEmpty,
+        );
+      }
+
+      Future<void> expectChecksPreserved() async {
+        final item = (await _pumpOperation(
+          tester,
+          () => repo.listItems('u', trip.id),
+        ))!.single;
+        expect([item.departureChecked, item.returnChecked], [true, false]);
+      }
+
+      await openTrip();
       await _until(
         tester,
         () => find.byType(CustomScrollView).evaluate().isNotEmpty,
@@ -157,15 +180,17 @@ void main() {
         tester,
         () => find.byKey(const Key('photo-add')).evaluate().isNotEmpty,
       );
+      Future<void> openSources() async {
+        final add = find.byKey(const Key('photo-add'));
+        await Scrollable.ensureVisible(tester.element(add), alignment: .5);
+        await tester.pumpAndSettle();
+        expect(add.hitTestable(), findsOneWidget);
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+      }
+
       Future<void> pick() async {
-        await tester.ensureVisible(find.byKey(const Key('photo-add')));
-        await Scrollable.ensureVisible(
-          tester.element(find.byKey(const Key('photo-add'))),
-          alignment: .5,
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('photo-add')));
-        await tester.pumpAndSettle();
+        await openSources();
         await tester.tap(find.byKey(const Key('photo-gallery')));
         await _until(
           tester,
@@ -198,26 +223,19 @@ void main() {
         ),
         isNull,
       );
+      await expectChecksPreserved();
       await pick();
       await tester.tap(find.byKey(const Key('photo-confirm')));
       await _until(
         tester,
         () => find.byType(PhotoPreviewPage).evaluate().isEmpty,
       );
-      expect(
-        await _pumpOperation(
-          tester,
-          () => repo.getPhoto('u', trip.id, ChecklistStage.departure),
-        ),
-        isNotNull,
+      final savedPhoto = await _pumpOperation(
+        tester,
+        () => repo.getPhoto('u', trip.id, ChecklistStage.departure),
       );
-      expect(
-        (await _pumpOperation(
-          tester,
-          () => repo.listItems('u', trip.id),
-        ))!.single.departureChecked,
-        isTrue,
-      );
+      expect(savedPhoto, isNotNull);
+      await expectChecksPreserved();
       await tester.pumpWidget(const SizedBox.shrink());
       tester.view.physicalSize = const Size(320, 640);
       tester.view.devicePixelRatio = 1;
@@ -232,15 +250,22 @@ void main() {
           photos: photos,
         ),
       );
-      await _until(tester, () => find.text('여행').evaluate().isNotEmpty);
-      await tester.tap(find.text('여행').first);
-      await _until(tester, () => find.text('출발 준비').evaluate().isNotEmpty);
+      await openTrip();
       await tester.scrollUntilVisible(
         find.byKey(const Key('photo-add')),
         150,
         scrollable: find.byType(Scrollable).first,
       );
-      await _until(tester, () => find.byType(Image).evaluate().isNotEmpty);
+      await _until(
+        tester,
+        () => find
+            .descendant(
+              of: find.byType(PhotoSection),
+              matching: find.byType(Image),
+            )
+            .evaluate()
+            .isNotEmpty,
+      );
       await pick();
       await tester.scrollUntilVisible(
         find.byKey(const Key('photo-cancel')),
@@ -252,6 +277,12 @@ void main() {
         tester,
         () => find.byType(PhotoPreviewPage).evaluate().isEmpty,
       );
+      final afterCancel = await _pumpOperation(
+        tester,
+        () => repo.getPhoto('u', trip.id, ChecklistStage.departure),
+      );
+      expect(afterCancel?.id, savedPhoto!.id);
+      await expectChecksPreserved();
       expect(tester.takeException(), isNull);
       tester.view.physicalSize = const Size(640, 320);
       await tester.pumpAndSettle();
@@ -260,8 +291,7 @@ void main() {
         100,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.byKey(const Key('photo-add')));
-      await tester.pumpAndSettle();
+      await openSources();
       await tester.ensureVisible(find.byKey(const Key('photo-gallery')));
       expect(
         tester.getRect(find.byKey(const Key('photo-gallery'))).bottom,

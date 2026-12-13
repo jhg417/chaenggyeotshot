@@ -218,6 +218,9 @@ class _InspectionRecordStore {
           ...row,
           'id': row['source_item_id'],
           'trip_id': summary.sourceTripId,
+          // Importance is not recorded in the supported historical formats.
+          'is_important': 0,
+          'category': PackingCategory.unclassified.name,
         }),
       );
     }

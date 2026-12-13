@@ -573,4 +573,39 @@ void main() {
       isTrue,
     );
   });
+  test('importance preserves free analysis profiles results and prepared format3 evidence', () async {
+    final result = await analyze();
+    final draft = await repo.prepareRecordEvidence('alice', trip, stage);
+    final database = await databaseFactoryFfi.openDatabase(path);
+    final profiles = await database.query(
+      'open_item_profiles',
+      orderBy: 'item_id',
+    );
+    await repo.setImportant('alice', trip, freeId, true, isCurrent: () => true);
+    expect(
+      await database.query('open_item_profiles', orderBy: 'item_id'),
+      profiles,
+    );
+    expect(
+      (await repo.getOpenAnalysis(
+        'alice',
+        trip,
+        stage,
+      )).results[freeId]!.effective,
+      result.effective,
+    );
+    expect(
+      (await repo.prepareRecordEvidence('alice', trip, stage)).fingerprint,
+      draft.fingerprint,
+    );
+    final record = await repo.saveBundleRecordEvidence(
+      draft,
+      'star-format3',
+      photoTokens: {0: '4' * 48, 1: '5' * 48},
+      omittedPositions: {},
+      isCurrent: () => true,
+    );
+    expect(record.evidence!.format, 3);
+    expect(record.items.every((item) => !item.isImportant), isTrue);
+  });
 }

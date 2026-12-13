@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../photos/photo_models.dart';
+import '../photos/photo_evidence_box.dart';
 import '../storage/storage_failure.dart';
 import '../trips/trip_models.dart';
 
@@ -82,9 +83,10 @@ class AnalysisFailure implements Exception {
 }
 
 class AnalysisFinding {
-  const AnalysisFinding(this.verdict, this.reason);
+  const AnalysisFinding(this.verdict, this.reason, {this.box});
   final AnalysisVerdict verdict;
   final String reason;
+  final PhotoEvidenceBox? box;
 }
 
 class AnalysisResponse {

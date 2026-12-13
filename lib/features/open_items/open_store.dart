@@ -210,6 +210,8 @@ class _OpenStore {
     'profile_revision': s.profileRevision,
     'context_revision': s.contextRevision,
     'indistinguishable': s.indistinguishable ? 1 : 0,
+    if (s.suggestedCategory != null)
+      'suggested_category': s.suggestedCategory!.name,
   };
   static OpenSubject _subject(Map<String, Object?> r) => _decodeStored(
     () => OpenSubject(
@@ -220,6 +222,7 @@ class _OpenStore {
       profileRevision: r['profile_revision'] as int,
       contextRevision: r['context_revision'] as int,
       indistinguishable: r['indistinguishable'] == 1,
+      suggestedCategory: parseSuggestedPackingCategory(r['suggested_category']),
     ),
   );
   Future<OpenRequest> _request(DatabaseExecutor txn, Map<String, Object?> r) =>
@@ -265,31 +268,15 @@ class _OpenStore {
       throw const AnalysisFailure('STALE_CONTEXT');
     }
     final ids = itemIds ?? ps.map((p) => p.itemId).toList();
-    final ambiguous = indistinguishableOpenItemIds(ps);
     if (purpose == BundlePurpose.comparison &&
         (ids.isEmpty ||
-            ids.length > 20 ||
-            ids.toSet().length != ids.length ||
-            ids.any((id) => !ps.any((p) => p.itemId == id)))) {
+            ids.length > openMaximumSubjects ||
+            ids.toSet().length != ids.length)) {
       throw const AnalysisFailure('INVALID_INPUT');
     }
-    final selected = [
-      for (final id in ids)
-        if (purpose == BundlePurpose.comparison)
-          ps.singleWhere((p) => p.itemId == id),
-    ];
-    final subjects = [
-      for (var i = 0; i < selected.length; i++)
-        OpenSubject(
-          key: 'T${i + 1}',
-          itemId: selected[i].itemId,
-          comparisonName: selected[i].comparisonName,
-          hint: selected[i].hint,
-          profileRevision: selected[i].revision,
-          contextRevision: selected[i].contextRevisionFor(stage),
-          indistinguishable: ambiguous.contains(selected[i].itemId),
-        ),
-    ];
+    final subjects = purpose == BundlePurpose.comparison
+        ? openComparisonSubjects(ps, ids, stage)
+        : <OpenSubject>[];
     encodeOpenSubjects(purpose, subjects);
     final full = _contextKey(ps, stage),
         input = jsonEncode([
@@ -420,7 +407,11 @@ class _OpenStore {
     final subjects = request.purpose == BundlePurpose.discovery
         ? [
             for (final c in response.candidates)
-              OpenSubject(key: c.key, comparisonName: c.name),
+              OpenSubject(
+                key: c.key,
+                comparisonName: c.name,
+                suggestedCategory: c.suggestedCategory,
+              ),
           ]
         : request.subjects;
     for (final s in subjects) {
@@ -445,6 +436,9 @@ class _OpenStore {
               request.set.photos[request.set.slots.indexOf(entry.key)].id,
           'original_verdict': entry.value.verdict.key,
           'original_reason': entry.value.reason,
+          if (entry.value.verdict == AnalysisVerdict.seen &&
+              entry.value.box != null)
+            'bounding_box': jsonEncode(entry.value.box!.toJson()),
         });
       }
       if (s.itemId != null) {
@@ -522,10 +516,7 @@ class _OpenStore {
       if (index < 0 || request.set.photos[index].id != f['photo_id']) {
         throw const AnalysisFailure('INVALID_AI_RESPONSE');
       }
-      final finding = AnalysisFinding(
-        AnalysisVerdict.fromKey(f['original_verdict'] as String),
-        f['original_reason'] as String,
-      );
+      final finding = _storedFinding(f);
       (matrix[slot] ??= {})[key] = finding;
       (observations[key] ??= {})[slot] = finding;
     }
@@ -538,6 +529,7 @@ class _OpenStore {
                   key: s.key,
                   name: s.comparisonName,
                   observations: observations[s.key] ?? {},
+                  suggestedCategory: s.suggestedCategory,
                 ),
             ]
           : [],
@@ -549,6 +541,17 @@ class _OpenStore {
     );
     return response;
   });
+
+  static AnalysisFinding _storedFinding(Map<String, Object?> row) {
+    final verdict = AnalysisVerdict.fromKey(row['original_verdict'] as String);
+    return AnalysisFinding(
+      verdict,
+      row['original_reason'] as String,
+      box: verdict == AnalysisVerdict.seen
+          ? decodeStoredOpenBox(row['bounding_box'])
+          : null,
+    );
+  }
 
   Future<OpenOverview> overview(String uid, int trip, ChecklistStage stage) =>
       db.transaction((txn) => _overview(txn, uid, trip, stage));
@@ -563,10 +566,11 @@ class _OpenStore {
     final comparisons = await _headers(txn, set, BundlePurpose.comparison),
         discoveries = await _headers(txn, set, BundlePurpose.discovery);
     final rows = await txn.rawQuery(
-      "SELECT r.*,a.photo_context_key,a.purpose,a.completed_at_utc_ms,a.configured_model,a.prompt_version,a.aggregation_version,s.indistinguishable FROM open_analysis_item_results r JOIN open_analysis_runs a ON a.id=r.analysis_id JOIN open_analysis_subjects s ON s.analysis_id=r.analysis_id AND s.subject_key=r.subject_key WHERE a.owner_id=? AND a.trip_id=? AND a.stage=? AND a.state='succeeded' ORDER BY a.id DESC",
+      "SELECT r.*,a.photo_context_key,a.snapshot_json,a.purpose,a.completed_at_utc_ms,a.configured_model,a.prompt_version,a.aggregation_version,s.indistinguishable FROM open_analysis_item_results r JOIN open_analysis_runs a ON a.id=r.analysis_id JOIN open_analysis_subjects s ON s.analysis_id=r.analysis_id AND s.subject_key=r.subject_key WHERE a.owner_id=? AND a.trip_id=? AND a.stage=? AND a.state='succeeded' ORDER BY a.id DESC",
       [uid, trip, stage.name],
     );
     final results = <int, OpenResult>{}, stale = <int, OpenResult>{};
+    final analysisPhotos = <int, BundlePhotoSet>{};
     final visited = <int>{};
     for (final r in rows) {
       final id = r['source_item_id'] as int;
@@ -606,15 +610,16 @@ class _OpenStore {
         aggregationVersion: r['aggregation_version'] as String,
         stale: invalid,
         indistinguishable: r['indistinguishable'] == 1,
+        analysisPhotos: analysisPhotos.putIfAbsent(
+          r['analysis_id'] as int,
+          () => _BundleStore._parseSet(r['snapshot_json'] as String),
+        ),
         findings: [
           for (final f in fs)
             OpenPhotoFinding(
               slot: f['slot'] as String,
               photoId: f['photo_id'] as String,
-              finding: AnalysisFinding(
-                AnalysisVerdict.fromKey(f['original_verdict'] as String),
-                f['original_reason'] as String,
-              ),
+              finding: _storedFinding(f),
             ),
         ],
       );
@@ -738,6 +743,7 @@ class _OpenStore {
           c.allowDuplicate,
           c.quantityConfirmed,
           _text(c.hint, 160),
+          if (c.category != PackingCategory.unclassified) c.category.name,
         ],
     ]);
     return db.transaction((txn) async {
@@ -816,6 +822,7 @@ class _OpenStore {
           'return_checked': 0,
           'return_target': 1,
           'is_return_only': 0,
+          'category': c.category.name,
         });
         ids[c.candidateKey] = id;
         await txn.insert('open_item_profiles', {

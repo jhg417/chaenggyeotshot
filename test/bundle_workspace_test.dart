@@ -152,33 +152,15 @@ void main() {
         () => find.byType(CustomScrollView).evaluate().isNotEmpty,
       );
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('bundle-edit')),
-        150,
-        scrollable: find
-            .descendant(
-              of: find.byType(CustomScrollView),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
+      final photoShortcut = find.byKey(const Key('departure-photo-shortcut'));
       await until(
         tester,
-        () =>
-            find.byKey(const Key('bundle-edit')).evaluate().isNotEmpty &&
-            tester
-                    .widget<OutlinedButton>(
-                      find.byKey(const Key('bundle-edit')),
-                    )
-                    .onPressed !=
-                null,
+        () => photos.ready && photoShortcut.evaluate().isNotEmpty,
       );
-      await Scrollable.ensureVisible(
-        tester.element(find.byKey(const Key('bundle-edit'))),
-        alignment: .5,
-      );
+      await tester.ensureVisible(photoShortcut);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('bundle-edit')));
+      expect(find.byKey(const Key('bundle-edit')), findsNothing);
+      await tester.tap(photoShortcut);
       await until(
         tester,
         () => find
@@ -191,7 +173,11 @@ void main() {
       await tester.tap(find.byKey(const Key('bundle-guide-continue')));
       await until(
         tester,
-        () => find.byKey(const Key('bundle-gallery')).evaluate().isNotEmpty,
+        () => find
+            .byKey(const Key('bundle-gallery'))
+            .hitTestable()
+            .evaluate()
+            .isNotEmpty,
       );
       await tester.tap(find.byKey(const Key('bundle-gallery')));
       await until(
@@ -217,9 +203,10 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.ensureVisible(find.byKey(const Key('bundle-discovery')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('bundle-discovery')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('분석 시작'));
+      await tester.tap(find.text('사진 1장 보내고 분석'));
       await until(
         tester,
         () => find.byKey(const Key('bundle-apply')).evaluate().isNotEmpty,
@@ -243,12 +230,11 @@ void main() {
         tester,
         () => find.byKey(const Key('item-toggle-1')).evaluate().isNotEmpty,
       );
-      await until(
-        tester,
-        () => tester
-            .widgetList<Text>(find.byType(Text))
-            .any((t) => t.data == '체크 자동 저장'),
-      );
+      await until(tester, () {
+        final checkbox = find.byKey(const Key('check-1'));
+        return checkbox.evaluate().isNotEmpty &&
+            tester.widget<Checkbox>(checkbox).onChanged != null;
+      });
       final items = await pumpStorageOperation(
         tester,
         () => repo.listItems('u', 1),
@@ -257,7 +243,14 @@ void main() {
       expect(items.single.departureChecked, isFalse);
       expect(items.single.returnChecked, isFalse);
       expect(gateway.calls, 1);
-      await tester.tap(find.byKey(const Key('stage-return')));
+      final returnTab = find.byKey(const Key('stage-return'));
+      await tester.scrollUntilVisible(
+        returnTab,
+        -180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(returnTab);
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.byKey(const Key('bundle-edit')),
@@ -282,7 +275,11 @@ void main() {
       await tester.tap(find.byKey(const Key('bundle-guide-continue')));
       await until(
         tester,
-        () => find.byKey(const Key('bundle-gallery')).evaluate().isNotEmpty,
+        () => find
+            .byKey(const Key('bundle-gallery'))
+            .hitTestable()
+            .evaluate()
+            .isNotEmpty,
       );
       await tester.tap(find.byKey(const Key('bundle-gallery')));
       await until(
@@ -308,6 +305,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.ensureVisible(find.byKey(const Key('bundle-comparison')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('bundle-comparison')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('분석 시작'));
@@ -333,12 +331,6 @@ void main() {
         () => find.byKey(const Key('return-review-save')).evaluate().isEmpty,
       );
       await tester.pumpAndSettle();
-      await until(
-        tester,
-        () => tester
-            .widgetList<Text>(find.byType(Text))
-            .any((t) => t.data == '체크 자동 저장'),
-      );
       final returned = await pumpStorageOperation(
         tester,
         () => repo.listItems('u', 1),

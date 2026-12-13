@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.example.chaenggyeotshot",
+      "sha256_cert_fingerprints": [
+        "2D:AD:63:83:D0:D1:F2:A6:5F:83:F7:02:CE:02:DF:37:50:F6:7F:CB:C2:43:27:39:A2:18:7A:C1:25:9E:52:E6"
+      ]
+    }
+  }
+]

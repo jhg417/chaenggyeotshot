@@ -146,7 +146,7 @@ class _BundleRecordStore {
       evidence: evidence,
       fingerprint: jsonEncode([
         trips,
-        rows,
+        rows.map((row) => Map.of(row)..remove('is_important')).toList(),
         _BundleStore._setJson(set),
         headers,
         findings,

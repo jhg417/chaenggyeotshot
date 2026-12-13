@@ -297,7 +297,7 @@ class _RecordEvidenceStore {
       evidence: evidence,
       fingerprint: jsonEncode([
         tripRows,
-        itemRows,
+        itemRows.map((row) => Map.of(row)..remove('is_important')).toList(),
         mappings,
         photoRows,
         _headerValues(evidence, null, evidence.photoStatus),

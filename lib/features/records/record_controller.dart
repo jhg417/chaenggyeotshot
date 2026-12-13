@@ -175,7 +175,7 @@ class RecordController extends ChangeNotifier {
   RecordController({required this.session, this.tripId, this.evidence});
   final TripController session;
   final RecordEvidenceCoordinator? evidence;
-  final int? tripId;
+  int? tripId;
   ChecklistStage? stage;
   List<InspectionRecordSummary> records = [];
   RecordCursor? nextCursor;
@@ -190,8 +190,25 @@ class RecordController extends ChangeNotifier {
   Future<void> changeStage(ChecklistStage? selected) async {
     if (!_active || session.mutating || stage == selected) return;
     stage = selected;
-    records = [];
-    hasLoaded = false;
+    await _reloadFilter();
+  }
+
+  Future<void> changeTrip(int? selected) async {
+    if (!_active || session.mutating || tripId == selected) return;
+    tripId = selected;
+    await _reloadFilter();
+  }
+
+  Future<void> _reloadFilter() async {
+    // Keep verified rows that still match while the new page is being read.
+    records = List.unmodifiable(
+      records.where(
+        (record) =>
+            (tripId == null || record.sourceTripId == tripId) &&
+            (stage == null || record.stage == stage),
+      ),
+    );
+    hasLoaded = records.isNotEmpty;
     nextCursor = null;
     await load();
   }
@@ -245,7 +262,6 @@ class RecordController extends ChangeNotifier {
     records = List.unmodifiable(
       records.where((record) => record.id != recordId),
     );
-    nextCursor = null;
     error = null;
     notifyListeners();
   }
@@ -268,12 +284,10 @@ class RecordController extends ChangeNotifier {
         records = List.unmodifiable(
           records.where((record) => record.id != recordId),
         );
-        nextCursor = null;
         error = null;
         notifyListeners();
       },
     );
-    if (_active) unawaited(load());
   }
 
   @override

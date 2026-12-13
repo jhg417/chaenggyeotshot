@@ -40,18 +40,19 @@ void main() {
           ),
         ),
       );
-      expect(find.text('이전 참고 판정 · 현재 사진/대조 정보와 일치하지 않아요.'), findsOneWidget);
+      expect(find.text('지난 분석 · 저장 당시 사진·대조 정보와 일치하지 않아요.'), findsOneWidget);
       await tester.tap(find.text('판정 상세'));
       await tester.pumpAndSettle();
       expect(find.text('원래 AI 제안 이름: 재킷'), findsOneWidget);
       expect(find.text('당시 대조 이름: 내 검은 겉옷'), findsOneWidget);
       expect(find.textContaining('이전 분석 사진 2'), findsOneWidget);
       expect(find.text('출처: 자유 품목 · 출발 사진 목록 생성'), findsOneWidget);
+      expect(find.textContaining('any_seen_v1'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets('legacy format3 item keeps its actual six-kind source label', (
+  testWidgets('legacy format3 item preserves its past analysis source', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -74,7 +75,7 @@ void main() {
     );
     await tester.tap(find.text('판정 상세'));
     await tester.pumpAndSettle();
-    expect(find.text('출처: 이전 6종 기준 · 단일 사진'), findsOneWidget);
+    expect(find.text('출처: 지난 분석 · 단일 사진'), findsOneWidget);
     expect(find.text('당시 종류: 칫솔'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

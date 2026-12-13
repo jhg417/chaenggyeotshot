@@ -40,9 +40,73 @@ void main() {
   Future<void> open(WidgetTester t) async {
     await t.pumpWidget(ChaenggyeotshotApp(auth: auth, repository: repo));
     await t.pumpAndSettle();
-    await t.tap(find.text('제주 여행'));
+    final departure = find.text(trip.name);
+    for (
+      var scroll = 0;
+      scroll < 12 && departure.hitTestable().evaluate().isEmpty;
+      scroll++
+    ) {
+      await t.dragFrom(const Offset(160, 320), const Offset(0, -150));
+      await t.pumpAndSettle();
+    }
+    expect(departure.hitTestable(), findsOneWidget);
+    await t.tap(departure);
     await t.pumpAndSettle();
   }
+
+  testWidgets(
+    'summary shows one compact count and preserves direct-check semantics',
+    (t) async {
+      final semantics = t.ensureSemantics();
+      try {
+        await open(t);
+        expect(find.text('0/1'), findsOneWidget);
+        expect(find.text('미완료 1'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(RegExp('출발 직접 체크 진행률.*0 / 1 완료')),
+          findsOneWidget,
+        );
+        await t.tap(find.text('수건'));
+        await t.pumpAndSettle();
+        expect(find.text('1/1'), findsOneWidget);
+        expect(find.text('미완료 0'), findsOneWidget);
+        expect(
+          (await db.listItems('alice', trip.id)).single.returnChecked,
+          isFalse,
+        );
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'a scrolled checklist can filter without returning to the cover',
+    (t) async {
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      for (var i = 0; i < 24; i++) {
+        await db.addItem('alice', trip.id, '준비물 $i', 1, '');
+      }
+      await db.setDepartureChecked('alice', trip.id, towel.id, true);
+      await open(t);
+      final checklist = find.byKey(ValueKey('checklist-${trip.id}-departure'));
+      await t.drag(checklist, const Offset(0, -560));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('stage-return')).hitTestable(), findsNothing);
+      final filter = find.byKey(const Key('filter-incomplete'));
+      expect(filter.hitTestable(), findsOneWidget);
+      await t.tap(filter);
+      await t.pumpAndSettle();
+      expect(t.widget<Semantics>(filter).properties.selected, isTrue);
+      expect(
+        (await db.listItems('alice', trip.id)).first.departureChecked,
+        isTrue,
+      );
+    },
+  );
 
   testWidgets('filter text stays readable in selected and unselected states', (
     t,
@@ -61,12 +125,16 @@ void main() {
       return rich.text.style?.color;
     }
 
-    expect(labelColor('filter-all'), const Color(0xff345fc6));
-    expect(labelColor('filter-incomplete'), const Color(0xff657087));
+    expect(labelColor('filter-incomplete'), const Color(0xff326b85));
     await t.tap(find.byKey(const Key('filter-incomplete')));
     await t.pumpAndSettle();
-    expect(labelColor('filter-incomplete'), const Color(0xff345fc6));
-    expect(labelColor('filter-all'), const Color(0xff657087));
+    expect(
+      t
+          .widget<Semantics>(find.byKey(const Key('filter-incomplete')))
+          .properties
+          .selected,
+      isTrue,
+    );
   });
 
   testWidgets(
@@ -80,6 +148,8 @@ void main() {
       addTearDown(t.view.resetViewInsets);
       addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
       await open(t);
+      await t.tap(find.byKey(const Key('detail-menu')));
+      await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('add-item')));
       await t.pumpAndSettle();
       t.view.viewInsets = const FakeViewPadding(bottom: 240);
@@ -87,8 +157,8 @@ void main() {
       await t.enterText(find.byKey(const Key('item-name')), '취소할 입력');
       await t.ensureVisible(find.byKey(const Key('item-memo')));
       await t.enterText(find.byKey(const Key('item-memo')), '키보드 위에서도 입력');
-      await t.ensureVisible(find.text('취소'));
-      await t.tap(find.text('취소'));
+      await t.ensureVisible(find.byKey(const Key('packing-item-close')));
+      await t.tap(find.byKey(const Key('packing-item-close')));
       await t.pumpAndSettle();
       expect((await db.listItems('alice', trip.id)).length, 1);
       expect(t.takeException(), isNull);
@@ -123,12 +193,15 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('수정'));
       await t.pumpAndSettle();
-      await t.tap(find.text('취소'));
+      await t.tap(find.byKey(const Key('packing-item-close')));
       await t.pumpAndSettle();
       expect([repo.departureCheckCalls, repo.returnCheckCalls], [3, 0]);
       await t.tap(find.byKey(const Key('stage-return')));
       await t.pumpAndSettle();
-      expect(find.text('출발 체크: 완료'), findsOneWidget);
+      expect(
+        t.getSemantics(find.byKey(Key('item-toggle-${towel.id}'))).value,
+        contains('출발 체크: 완료'),
+      );
       await t.tap(find.text('수건'));
       await t.pumpAndSettle();
       saved = (await db.listItems('alice', trip.id)).single;
@@ -229,19 +302,25 @@ void main() {
         t.widget<Checkbox>(find.byKey(Key('check-${longItem.id}'))).value,
         isFalse,
       );
-      expect(find.byKey(const Key('add-item')), findsOneWidget);
+
+      await t.drag(find.byType(Scrollable).last, const Offset(0, 2100));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('detail-menu')));
+      await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('add-item')));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('item-name')), findsOneWidget);
-      await t.tap(find.text('취소'));
+      await t.tap(find.byKey(const Key('packing-item-close')));
       await t.pumpAndSettle();
       await t.scrollUntilVisible(
-        find.text('복귀 대상 관리'),
+        find.byKey(const Key('detail-menu')),
         -160,
         scrollable: find.byType(Scrollable).last,
       );
       await t.pumpAndSettle();
-      await t.tap(find.text('복귀 대상 관리'));
+      await t.tap(find.byKey(const Key('detail-menu')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('return-targets-open')));
       await t.pumpAndSettle();
       final target = find.byKey(Key('return-target-${longItem.id}'));
       await t.scrollUntilVisible(
@@ -266,8 +345,12 @@ void main() {
         ],
         [true, true, false],
       );
-      await t.tap(find.text('닫기'));
+      final closeTargets = find.byKey(const Key('return-targets-close'));
+      await t.ensureVisible(closeTargets);
       await t.pumpAndSettle();
+      await t.tap(closeTargets);
+      await t.pumpAndSettle();
+      expect(closeTargets, findsNothing);
       expect(t.takeException(), isNull);
     });
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:chaenggyeotshot/features/photos/photo_file_store.dart';
@@ -30,9 +31,11 @@ class _Evidence extends RecordEvidenceCoordinator {
         files: RecordEvidenceFiles(PhotoFileStore(Directory.systemTemp)),
       );
   int reads = 0;
+  final retry = Completer<void>();
   @override
   Future<String> photoPath(RecordEvidence evidence) async {
     reads++;
+    if (reads > 1) await retry.future;
     throw const PhotoFailure(
       'safe',
       storageFailure: StorageFailure(StorageFailureCause.missingPhoto),
@@ -128,6 +131,56 @@ void main() {
     },
   );
   testWidgets(
+    'switching photos never starts another read for the departing slot',
+    (tester) async {
+      final repository = _Repository();
+      final service = _Evidence(repository);
+      final session = TripController(ownerId: 'owner', repository: repository);
+      addTearDown(session.dispose);
+      addTearDown(service.dispose);
+      final photos = RecordEvidence(
+        format: 3,
+        photoStatus: RecordPhotoStatus.saved,
+        bundle: RecordBundleAttachment(
+          setId: 'c' * 48,
+          confirmedAtUtcMs: 0,
+          utcOffsetMinutes: 0,
+          photos: [
+            for (final id in ['a', 'b'])
+              RecordBundlePhoto(
+                token: id * 48,
+                status: RecordPhotoStatus.saved,
+                photo: _photo(id),
+              ),
+          ],
+        ),
+      );
+      Future<void> select(int index) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RecordEvidencePanel(
+              evidence: photos,
+              evidenceError: false,
+              selectedPhotoIndex: index,
+              session: session,
+              coordinator: service,
+            ),
+          ),
+        ),
+      );
+      await select(0);
+      await tester.pumpAndSettle();
+      expect(find.text('사진 1 다시 읽기'), findsOneWidget);
+      await select(1);
+      await tester.pumpAndSettle();
+      expect(service.reads, 2);
+      service.retry.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('사진 2 다시 읽기'), findsOneWidget);
+      expect(service.reads, 2);
+    },
+  );
+  testWidgets(
     'archive missing slot rereads explicitly and keeps original status',
     (t) async {
       final repository = _Repository();
@@ -137,21 +190,7 @@ void main() {
         format: 1,
         photoStatus: RecordPhotoStatus.saved,
         photoToken: 'a' * 48,
-        photo: StagePhoto(
-          id: 'b' * 48,
-          ownerId: 'owner',
-          tripId: 1,
-          stage: ChecklistStage.departure,
-          source: PhotoSource.gallery,
-          addedAtUtcMs: 0,
-          utcOffsetMinutes: 0,
-          info: const PhotoImageInfo(
-            mimeType: 'image/png',
-            byteLength: 1,
-            width: 1,
-            height: 1,
-          ),
-        ),
+        photo: _photo('b'),
       );
       await t.pumpWidget(
         MaterialApp(
@@ -168,12 +207,23 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.textContaining('사진 1 · 파일 누락'), findsOneWidget);
-      expect(find.text('사진 포함'), findsOneWidget);
+      expect(find.text('기록 사진을 불러올 수 없어요.'), findsOneWidget);
+      expect(find.textContaining('AI 판정은 유지돼요'), findsNothing);
       expect(service.reads, 1);
-      await t.tap(find.text('사진 1 다시 읽기'));
-      await t.pumpAndSettle();
+      final retry = find.text('사진 1 다시 읽기');
+      expect(
+        t.getSize(find.widgetWithText(TextButton, '사진 1 다시 읽기')).height,
+        greaterThanOrEqualTo(48),
+      );
+      await t.tap(retry);
+      await t.tap(retry);
+      await t.pump();
+      expect(find.text('기록 사진을 불러오는 중'), findsOneWidget);
+      expect(retry, findsNothing);
       expect(service.reads, 2);
+      service.retry.complete();
+      await t.pumpAndSettle();
+      expect(retry, findsOneWidget);
       expect(evidence.photoStatus, RecordPhotoStatus.saved);
       expect(find.text('사진 편집'), findsNothing);
       session.dispose();
@@ -181,3 +231,19 @@ void main() {
     },
   );
 }
+
+StagePhoto _photo(String id) => StagePhoto(
+  id: id * 48,
+  ownerId: 'owner',
+  tripId: 1,
+  stage: ChecklistStage.departure,
+  source: PhotoSource.gallery,
+  addedAtUtcMs: 0,
+  utcOffsetMinutes: 0,
+  info: const PhotoImageInfo(
+    mimeType: 'image/png',
+    byteLength: 1,
+    width: 1,
+    height: 1,
+  ),
+);

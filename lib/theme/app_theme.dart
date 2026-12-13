@@ -1,26 +1,32 @@
 import 'package:flutter/material.dart';
 
+// Silver Citron: keep bright pigment on the action, and dark ink on paper.
+const citronSignal = Color(0xffdcf47b);
+const citronInk = Color(0xff20291b);
+const citronMast = Color(0xff212820);
+const photoPanel = Color(0xff1c2422);
+
 ThemeData buildAppTheme() {
-  final colors = ColorScheme.fromSeed(seedColor: const Color(0xff345fc6))
+  final colors = ColorScheme.fromSeed(seedColor: const Color(0xff314836))
       .copyWith(
-        primary: const Color(0xff345fc6),
+        primary: const Color(0xff314836),
         onPrimary: Colors.white,
-        primaryContainer: const Color(0xffeef2fb),
-        onPrimaryContainer: const Color(0xff345fc6),
-        secondary: const Color(0xff345fc6),
+        primaryContainer: const Color(0xffe5e9df),
+        onPrimaryContainer: const Color(0xff314836),
+        secondary: const Color(0xff314836),
         onSecondary: Colors.white,
-        secondaryContainer: const Color(0xffeef2fb),
-        onSecondaryContainer: const Color(0xff345fc6),
-        surface: Colors.white,
-        onSurface: const Color(0xff1e283a),
-        onSurfaceVariant: const Color(0xff657087),
+        secondaryContainer: citronSignal,
+        onSecondaryContainer: citronInk,
+        surface: const Color(0xfff3f4ed),
+        onSurface: const Color(0xff202720),
+        onSurfaceVariant: const Color(0xff566056),
         surfaceContainerLowest: Colors.white,
         surfaceContainerLow: Colors.white,
-        surfaceContainer: const Color(0xfff7f9fc),
-        surfaceContainerHigh: const Color(0xffeef2fb),
-        surfaceContainerHighest: const Color(0xffeef2fb),
-        outline: const Color(0xff657087),
-        outlineVariant: const Color(0xffe5eaf2),
+        surfaceContainer: const Color(0xfff3f4ed),
+        surfaceContainerHigh: const Color(0xffe5e9df),
+        surfaceContainerHighest: const Color(0xffe5e9df),
+        outline: const Color(0xff566056),
+        outlineVariant: const Color(0xffc5cabe),
         error: const Color(0xffb3261e),
         onError: Colors.white,
         errorContainer: const Color(0xfffff0ed),
@@ -60,7 +66,7 @@ ThemeData buildAppTheme() {
     textStyle: WidgetStatePropertyAll(text.labelLarge),
   );
   return base.copyWith(
-    scaffoldBackgroundColor: const Color(0xfff7f9fc),
+    scaffoldBackgroundColor: const Color(0xfff3f4ed),
     textTheme: text,
     appBarTheme: AppBarTheme(
       backgroundColor: colors.surface,
@@ -84,6 +90,10 @@ ThemeData buildAppTheme() {
       ),
     ),
     textButtonTheme: TextButtonThemeData(style: buttonStyle),
+    dialogTheme: DialogThemeData(
+      backgroundColor: colors.surface,
+      surfaceTintColor: Colors.transparent,
+    ),
     iconButtonTheme: const IconButtonThemeData(
       style: ButtonStyle(minimumSize: WidgetStatePropertyAll(Size(48, 48))),
     ),

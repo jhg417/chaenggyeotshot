@@ -1,255 +1,143 @@
+<p align="center">
+  <img src="assets/branding/app_logo.png" width="96" alt="챙겼샷 여행 가방 로고">
+</p>
+
 # 챙겼샷
 
-> **UI/UX 후속 개선:** 큰 사진 미리보기와 선택 썸네일·사진별 관리 메뉴, 간결한 항목/후보·인라인 이름 확인·기록 요약을 적용합니다. 파란 스캔은 실제 AI 응답 대기에만 움직이며 직접 체크와 별개입니다. AI 비활성 앱은 외부 분석을 시작하지 않으므로 스캔도 시작하지 않습니다. [구현·검증·제한](docs/UI_UX_REFINEMENT_STATUS.md).
+**떠나는 순간부터, 돌아오는 순간까지.**
 
-> **저장 오류 대응:** 사진 누락·공간 부족·DB 오류를 구분하고 입력과 마지막 확인 상태를 유지합니다. 자료 보호 안내가 나오면 원인을 해결한 뒤 **상태 확인 → 다시 사용**을 누르세요. 앱을 다시 켜도 중단 확인 표식을 검사하며, 기존 DB가 없거나 비어 있으면 빈 DB로 대체하지 않습니다. SQLite v10·사진·체크·기록을 유지하며 초기화·앱 제거·자동 복원은 하지 않습니다. [구현·검증·한계](docs/STORAGE_RECOVERY_STATUS.md).
+## 앱 소개
 
-현재 자유 품목 설계v0.1을 적용했습니다. 고정6종 없이 출발 사진에서 후보를 찾고 검토 후 추가하며, 복귀는 같은 여행의 확인한 대조 이름/힌트와 항목 ID를 기준으로 대조합니다. SQLite v10은 기존23테이블과 사진/체크/기록을 보존하고 새8테이블만 추가합니다. 구형 분석·기록 읽기도 유지합니다. [현재 구현·검증·미검증](docs/OPEN_ITEM_RECOGNITION_STATUS.md)을 확인하세요. 실제 사진 품질 시험은 보류 중입니다.
+챙겼샷은 출발할 때 찍은 짐 사진으로 준비물 목록을 만들고, 돌아오는 날 같은 목록으로 빠뜨린 물건을 확인하는 **Android 여행 앱**입니다. Flutter와 Dart로 개발했습니다.
 
-- 출발: 사진1~3장 → 준비물 찾기 → 이름/중복/수량 확인 → **선택한 준비물 추가**. 이름이 맞으면 그대로 추가하면 됩니다.
-- 복귀: **복귀 사진 분석** → 이번 대상 선택(최대20개)·필요한 수동 항목 대조 이름 확인 → 실제 전송 내용 확인 → 분석 → 직접 체크 저장.
-- 이름/수량/메모 편집은 두 체크를 유지합니다. 대조 의미를 바꾸려면 항목 메뉴의 **사진 대조 정보**를 편집하세요. 바뀐 판정은 이전 참고값과 재분석 필요 상태로 구분합니다.
-- 물품 종류는 제한하지 않습니다. 분석당20후보/20선택 항목 한도는 전체 수동 목록 개수 제한이 아닙니다. 정확한 수량·실제 수납은 직접 확인합니다.
-- 기록format3은 사진 독립 복사와 실제 표시한 판정/수정/이전 참고 출처를 보관합니다. 여행을 삭제해도 기록은 유지됩니다.
+예를 들어 출발 전에 충전기를 챙겼다고 체크해도 복귀 목록에는 미완료로 남습니다. 숙소에서 다시 사진을 찍어 충전기가 보이는지 대조한 뒤, 실제로 가방에 넣었을 때 직접 체크합니다. 사진에 물건이 보인다는 이유로 준비가 완료되지는 않습니다.
 
-아래 v7~v9/6종 설명은 구형 호환과 이전 구현 이력입니다. 새 요청에는 고정6종 목록을 사용하지 않습니다.
+| 사진에서 찾은 후보 | 물건별 사진 판정 근거 | 여행별 점검 기록 |
+| :---: | :---: | :---: |
+| <img src="docs/screens/candidates.png" width="225" alt="발견한 준비물의 이름과 수량을 검토하는 화면"> | <img src="docs/screens/verdict.png" width="225" alt="복귀 사진별로 칫솔의 인식 근거를 확인하는 화면"> | <img src="docs/screens/finalHistory.png" width="225" alt="날짜별 출발 및 복귀 점검 내역"> |
 
-> **UX/UI 개선:** 출발 상단의 ‘사진으로 목록 만들기’로 사진 영역에 바로 이동합니다. 사진을 확정한 뒤 ‘사진에서 준비물 찾기’를 직접 눌러주세요. 접힌 후보에서도 수량을 확인할 수 있고, 복귀 확인창은 ‘판정 근거 보기’로 상세를 펼칩니다. 비밀번호 보기·복귀 대상 접근성·빈 후보/분석 대기 안내도 보완했습니다. 기존 자료·직접 체크·기록은 유지하며 사진 품질 시험은 보류 중입니다. [개선·검증 보고](docs/UX_UI_IMPROVEMENTS_STATUS.md).
+화면 예시는 테스트 여행과 합성 사진, 모의 AI 응답으로 촬영했습니다.
 
-> **여러 장 사진(v9):** 출발·복귀마다 최대3장을 편집하고 한 번에 분석합니다. 같은 종류는 후보 하나로 검토하고 **이 수량 확인** 후 추가합니다. 사진별 근거와 기록별 독립 복사본을 보관하며, 기존 단일 사진·체크·기록은 유지합니다. 실제 수행 검증/미검증은 [최신 보고](docs/MULTI_PHOTO_STATUS.md)를 참조하세요.
+## 핵심 기능
 
-> **실제3장 묶음 시험:** 같은 사진3장으로3회 실행해 평균 **21.56초**, 매회 **사진별18/18·묶음6/6 기준 일치**를 확인했습니다. 기존 DB/사진을 보존했고 작은 반복 표본의 한계가 있습니다. [시간·판정·보존 결과](docs/MULTI_PHOTO_TRIAL_STATUS.md)를 참조하세요.
+| 탭 | 할 수 있는 일 |
+| --- | --- |
+| **여행 요약** | 여행지와 일정, 출발까지 남은 날, 여행 일차와 준비율을 확인합니다. 예보에서 날짜와 시간을 고르면 날씨에 맞는 준비물을 추천합니다. |
+| **내 여행** | 여행지를 검색하고 일정과 표지를 정합니다. 이전 여행에서 필요한 물품을 골라 가져오거나 공유받은 목록을 복사합니다. |
+| **준비물** | 직접 입력하거나 사진에서 찾은 후보를 검토해 등록합니다. 카테고리·미완료 필터, 이름·메모 검색, 중요 표시를 이용하고 출발·복귀를 따로 체크합니다. |
+| **점검 기록** | 저장 시점의 체크 상태, 사진 사본과 AI 판정 근거를 다시 봅니다. 현재 목록을 수정해도 과거 기록은 유지됩니다. |
+| **여행 도우미** | 여행지와 선택한 시간의 날씨를 바탕으로 질문하고, 추천받은 물품을 골라 목록에 추가합니다. 대화는 여행별로 기기에 저장됩니다. |
 
-> **근거 길이 비교:** 기존/40~60자 지시를 각3회 시험했습니다. 판정은 모두 일치했지만 기존 응답이 이미 짧아 출력이 늘었고 속도 개선은 확인되지 않아 기본 설정을 유지했습니다. [비교 결과](docs/SHORT_REASON_TRIAL_STATUS.md)를 참조하세요.
+### 동행자와 공유하기
 
-> **분석용 이미지 기본1024px:** 추가 실행 옵션 없이 분석 PNG 긴 변을 최대1024px로 준비하며 작은 사진은 확대하지 않습니다. 원본·미리보기·모델·기존 프롬프트·체크·기록은 유지합니다. [기본값 적용·검증](docs/ANALYSIS_1024_DEFAULT_STATUS.md), [1536/1024px 실사진 비교와 한계](docs/OPEN_RESOLUTION_1024_TRIAL_STATUS.md), [과거1536px 적용 이력](docs/ANALYSIS_IMAGE_DEFAULT_STATUS.md)을 참조하세요.
+**내 여행 → 여행 카드 더보기 → 체크리스트 공유**에서 목적에 맞게 선택합니다.
 
-> **사진·AI 점검 기록(v8):** 기록 저장 시 당시 사진을 독립 복사하고 원래 AI·사용자 수정·직접 체크를 구분해 보관합니다. 사진 교체·여행 삭제 뒤에도 기록을 유지하며, 기록 삭제는 해당 첨부만 정리합니다. [사용·검증·제한](docs/RECORD_EVIDENCE_STATUS.md)을 참조하세요.
+- **함께 체크하기**로 별도 공동 목록을 만듭니다. 초대 링크는 발급 후 48시간 안에 한 번만 사용할 수 있습니다. 참여자의 변경이 실시간으로 반영되며 개인 사진, 메모, AI 판정, 점검 기록은 공동 목록에 포함하지 않습니다.
+- **복사용 링크 보내기**로 여행명과 선택한 물품의 이름·수량을 전달합니다. 받은 사람은 자기 여행에 복사해 별도로 체크합니다. 복사용 링크에는 일회용 초대의 만료 규칙이 적용되지 않습니다.
+- **텍스트로 보내기**로 현재 단계의 준비물과 체크 상태를 전달합니다. 메모 포함 여부는 사용자가 선택합니다.
 
-> **출발 사진 자동 목록 생성(v0.3):** 출발은 후보6종을 사진에서 찾아 검토한 항목만 일괄 추가하고, 복귀는 같은 여행 목록과 대조합니다. 기본 수량1·동종/동명 기본 제외이며 별도 항목은 명시적으로 추가할 수 있습니다. 출발 생성은 v7에서 도입했고 현재 v8에서도 기존 수동 등록·UI·자료/체크·사진/기록을 유지합니다. [구현/검증·사용 흐름](docs/DEPARTURE_DISCOVERY_STATUS.md)을 참조하세요.
+## 실행 방법
 
+이 저장소는 Android 앱으로 구성되어 있습니다. 개발 환경은 Flutter 3.47.5, Dart 3.13.4, Android Studio와 Android SDK를 사용했습니다. 아래 명령은 Windows PowerShell 기준입니다.
 
-여행 출발 전 준비와 숙소 퇴실 전 회수를 같은 목록으로 점검하는 Flutter/Dart Android 앱입니다. 제품 요구사항은 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md), 개발 작업 지침은 [AGENTS.md](AGENTS.md)를 따릅니다.
+### 1. 프로젝트 준비
 
-## 출발 사진으로 준비물 만들기
-
-여러 장은 **여러 장 추가/편집 · 최대3장**(이미 묶음이면 **사진 추가/편집**) → 촬영·개인정보 안내의 **확인하고 계속** → 촬영/여러 장 선택 → 순서·확대·교체/제거 → **사진 묶음 사용**으로 확정합니다. 편집 사진은 잘리지 않게 원본 비율로 전체를 표시하며, 사진 목록은 위아래로 스크롤합니다. **묶음에서 준비물 찾기** 후 후보 상세에서 수량을 직접 확인하고 추가합니다. 같은 물품이 여러 장에 보여도 수량을 합산하지 않습니다. 복귀는 **복귀 묶음 분석** 후 기존 직접 체크를 확인·저장합니다.
-
-편집하지 않은 기존 단일 사진은 아래 흐름도 유지합니다.
-
-1. 여행을 열고 출발에서 사진 촬영/선택 → 미리보기 → **이 사진 사용**을 누릅니다.
-2. **사진에서 준비물 찾기**를 누르고 외부 전송 안내를 확인합니다. 사전 준비물/종류 등록은 필요 없습니다.
-3. 후보를 선택하고 화살표로 행 아래의 이름·수량·메모를 펼쳐 검토한 뒤 **선택 N개 추가**를 누릅니다. 불확실·중복은 기본 미선택이며 별도 추가는 직접 동의합니다.
-4. 실제 수납 후 출발 완료를 직접 체크합니다. 복귀에서는 같은 목록의 현재 대상을 사진과 대조하거나 수동 점검합니다.
-
-기존 준비물 수동 등록과 등록 목록 대조도 유지합니다. 출발의 기존 대조는 기본 접힌 **기존 목록과 사진 대조(선택)** 안에 있으며, 이미 작성한 목록의 사진 판정을 다시 확인할 때 사용합니다. 사진에서 찾지 못한 물품도 수동 등록하고, 대조 이름을 확인해 복귀 분석에 포함할 수 있습니다. 사진·AI를 포함한 기록은 v8부터 저장하며 기존 체크 기록에는 현재 사진/AI를 소급하지 않습니다.
-
-복귀 사진 분석이 성공하면 **복귀 체크리스트 확인** 창에서 여러 항목을 선택/해제하고 **복귀 체크 저장**으로 한 번에 저장합니다. 초기값은 기존 직접 체크이며 AI 판정이 자동 체크하지 않습니다. **체크리스트 한 번에 확인**으로 다시 열어 수동 점검할 수도 있습니다. [상세·검증 범위](docs/CHECKLIST_REVIEW_STATUS.md)를 참조하세요.
-
-## 현재 구현
-
-- Firebase Authentication 이메일·비밀번호 회원가입, 로그인, 로그아웃 및 인증 상태 복원
-- 로그인 화면의 비밀번호 재설정 메일 요청·가입 여부를 드러내지 않는 안내·실패 입력 보존·60초 재요청 간격
-- 여행 생성·조회·이름 수정·삭제
-- 준비물 이름·수량·메모 등록·조회·수정·삭제
-- 출발·복귀 독립 체크·해제, 단계 대상 기준 진행률, 전체/미완료 필터와 자동 저장
-- 복귀 대상 제외·재포함, 여행 중 구입한 복귀 전용 준비물 추가·수정·삭제
-- 점검 시점 기록 저장·전체/여행별/출발·복귀별 조회·읽기 전용 상세·확인 후 기록 삭제
-- UID별 SQLite 데이터 분리, 앱 재실행 후 로컬 데이터 보존
-- 출발·복귀별 사진 촬영/선택·확대 미리보기·명시적 확정·교체·취소 및 재실행 후 기기 보관
-- 고정 품목 목록 없는 출발 최대20후보 발견·같은 여행의 최대20선택 항목 복귀 대조, 원래 AI 판정·개별 사용자 수정·원래 값 복원
-- 분석 중 수동 점검 유지·취소/늦은 응답 차단·받은 결과의 로컬 저장 재시도·재실행 복원
-- 입력 검증, 저장 중 중복 제출 방지, 실패 시 입력 유지, 오류 재시도
-
-사진1~3장 입력과 사용자 확인 대조 이름/선택 힌트·판정 표시·수정/복원을 구현했습니다. 최종 완료는 사용자가 직접 체크하며, 기록 저장으로 당시 독립 사진/원래·수정 판정·직접 체크를 별도로 보관할 수 있습니다. 구형6종의 분석/기록 읽기는 유지합니다.
-
-AI는 **Firebase AI Logic** 공식 Flutter SDK·관리형 프록시로 연결합니다. 현재 새 요청은 [자유 품목 v0.1](docs/superpowers/specs/2026-11-02-open-item-recognition-design.md)·[구현/검증](docs/OPEN_ITEM_RECOGNITION_STATUS.md)을 따르며 v0.2/6종 설명은 도입 이력입니다. `ENABLE_FIREBASE_AI`를 생략하거나 false로 빌드하면 연결 안내만 표시합니다. true는 실제 AI gateway 사용 설정이며 앱 실행/사진 확정만으로 분석하지 않습니다. **현재 사진 품질 시험과 추가 AI 호출은 보류 중**입니다. [최신 Firebase 설정·자료 보존 업데이트 안내](docs/FIREBASE_AI_SETUP.md)를 따르고, 실제 콘솔/보안 설정·작은 표본/일반 품질 합격은 구분합니다.
-
-2026-10-31 사용자 승인 실사진 비교는 사진을 **한 장씩 세 번** 요청한 시험입니다. Flash-Lite/MINIMAL은 단일 사진별9.536~11.114초에 응답했고 표본18개 존재 판정이 대조 기준과 일치했습니다. 이후 `gemini-3.5-flash-lite`/MINIMAL을 기본값으로 적용했습니다. 이 결과를 새3장 묶음의 속도·품질로 취급하지 않습니다. 모델 응답 대기40초와 기존 저장 정책은 유지하며 [AI 검증 보고](docs/AI_ANALYSIS_STATUS.md)를 따릅니다.
-
-최신 UI는 사용자 선택인 **블루·화이트**입니다. 흰색 목록·파란 체크/주요 버튼·얇은 진행률과 구분선을 사용하며 사진 영역은 준비물 목록 아래에 있습니다. 구현·검증 범위와 기기 제한은 [UI 적용 보고](docs/BLUE_WHITE_STATUS.md)를 참조하세요. 기존 청록색 보고는 이전 적용 이력입니다.
-
-**Firebase Android 클라이언트 설정을 연결했습니다.** 사용자가 다운로드한 설정에서 프로젝트 `chaenggyeotshot`과 Android 패키지 `com.example.chaenggyeotshot`을 확인하고 `firebase.local.json`을 생성했습니다. 사용자가 앱에서 회원가입 후 준비물 수동 등록까지 정상 동작한다고 확인했습니다. 실행 시 아래 옵션이 필요합니다. 설정 없이 실행하면 시작 실패·재시도 화면을 표시합니다. 여행 데이터는 현재 기기에 저장되며 다른 기기와 동기화되지 않습니다. 로그아웃은 로컬 여행을 삭제하지 않습니다. 앱 데이터 삭제·앱 제거 시 로컬 자료를 잃을 수 있습니다.
-
-## 비밀번호를 잊었을 때
-
-1. 로그인 화면에서 **비밀번호를 잊으셨나요?** → 가입 이메일 입력 → **재설정 메일 요청**.
-2. 메일 앱의 받은편지함/스팸함을 확인하고 메일 링크의 Firebase 기본 페이지에서 새 비밀번호를 설정합니다.
-3. 앱으로 돌아와 **로그인으로 돌아가기**를 누르고 새 비밀번호로 로그인합니다. 자동 로그인/자동 앱 복귀는 제공하지 않습니다.
-
-안내는 메일 요청 처리 결과이며 실제 수신·비밀번호 변경 완료를 확인한 표시가 아닙니다. 완료/요청 제한 뒤 같은 로그인 화면 수명에서는60초 뒤 다시 요청할 수 있습니다. SQLite 여행·사진·체크·점검 기록은 바뀌지 않습니다. 실제 클라우드 메일 수신·템플릿/보호 설정은 아직 미검증이며 [구현·검증 범위](docs/PASSWORD_RESET_STATUS.md)를 참조하세요. 추가 사진 품질 시험은 계속 보류합니다.
-
-## 사진·AI 점검 기록 사용
-
-1. 기존 출발/복귀 화면에서 **기록 저장** → 사진/판정 포함 범위와 미완료 요약 확인 → **기록 저장/이 상태로 저장**.
-2. **기록 보기** 또는 전체/여행별 기록에서 **기록 사진 확대**, **판정 상세**로 당시 내용을 확인합니다. 현재 체크/판정은 바뀌지 않습니다.
-3. 사진 보관에 실패하면 재시도하거나 **사진 제외하고 저장**을 직접 선택할 수 있습니다. 유효 AI 텍스트와 체크는 유지합니다.
-4. 기록 삭제는 해당 기록의 전용 사진/판정만 정리합니다. 현재 사진과 다른 기록은 남습니다.
-
-새 묶음 기록은 사진0~3장의 순서·사진별 근거·원래 묶음/수정 판정을 저장합니다. 복사 실패 시 문제 번호를 확인하고 **문제 사진 제외하고 저장**을 선택하면 다른 유효 사진과 원래 판정은 유지됩니다. 기존 단일 사진 기록도 계속 조회·삭제할 수 있습니다. 자동 수량 합산·기존 항목 병합은 하지 않습니다.
-
-## 사진 사용
-
-새 묶음은 최대3장 전체를 확인한 뒤 **사진 묶음 사용**으로 보관합니다. 기존 단일 사진의 **촬영/선택 → 미리보기 → 이 사진 사용**도 유지하며, 묶음 편집을 열면 기존 사진을 기본 포함합니다. 취소/저장 실패는 이전 확정 사진을 유지합니다. 확정 사진은 재실행 후에도 남고 출발·복귀는 독립적입니다. 사진 편집은 직접 체크·진행률·기존 점검 기록을 바꾸지 않습니다.
-
-JPEG·PNG·정지 WebP, 최대20MiB·50MP를 지원합니다. 사진은 기기의 앱 전용 폴더에 보관하며 사진 폴더는 OS 백업/기기 이전에서 제외합니다. 카메라·선택기를 쓰지 못해도 수동 점검을 계속할 수 있습니다. 사진 기능 검증과 남은 기기 확인 범위는 [사진 입력 보고](docs/PHOTO_INPUT_STATUS.md)를 참조하세요.
-
-## 프로젝트 열기
-
-Android Studio에서 기존 프로젝트 대신 다음 폴더를 엽니다.
-
-`C:\Users\std66\Documents\ChatGPT\APP_PROJECT26`
-
-기존 프로젝트와 Git 기록을 복사했으며 원본은 보존했습니다. 작업 브랜치는 `feat/auth-sqlite-trips`이며 [GitHub 저장소](https://github.com/jhg417/chaenggyeotshot)와 연결되어 있습니다.
-
-Flutter 3.47.5 / Dart 3.13.4에서 확인했습니다. Android만 구성되어 있으므로 실행 기기는 연결한 Android 휴대폰 또는 Android 에뮬레이터를 선택합니다.
+기존 작업 폴더가 있다면 그 폴더에서 시작합니다. 처음 내려받을 때는 앱 개발 브랜치를 지정합니다.
 
 ```powershell
+git clone --branch feat/auth-sqlite-trips https://github.com/jhg417/chaenggyeotshot.git
+cd chaenggyeotshot
+flutter doctor -v
 flutter pub get
 flutter devices
 ```
 
-Firebase·SQLite·사진 입력은 네이티브 플러그인이므로 패키지 변경 후에는 실행을 완전히 종료하고 다시 시작합니다.
+### 2. Firebase 계정 설정 없이 로컬에서 실행
 
-## Firebase 실제 계정 연결
+개인 자료가 없는 Android 가상 기기를 실행합니다. 로컬 공유 시험에는 Node.js 22와 Java 21을 사용합니다. 프로젝트 루트에서 터미널 두 개를 엽니다.
 
-1. [Firebase 콘솔](https://console.firebase.google.com/)의 기존 프로젝트 **chaenggyeotshot**을 사용합니다. 현재 연결을 위해 새 프로젝트를 만들지 않습니다.
-2. **Authentication → 로그인 방법**에서 이메일/비밀번호 사용 상태를 확인합니다. 이메일 링크 로그인은 이번 범위가 아닙니다.
-3. 프로젝트 설정의 기존 Android 앱 패키지 **`com.example.chaenggyeotshot`**을 확인합니다. Authentication·App Check·AI Logic 설정의 역할은 [최신 연결 안내](docs/FIREBASE_AI_SETUP.md)를 참조하세요.
-4. 기존 `firebase.local.json`이 있으면 그대로 사용합니다. 새 개발 환경에 설정이 없을 때만 본인 프로젝트의 Android **google-services.json**과 아래 변환 도구로 네 클라이언트 값을 준비합니다. 이미 연결된 파일을 임의로 덮어쓰지 않습니다.
+**터미널 1**에서 Firebase의 인증·Firestore·Hosting 에뮬레이터를 실행한 채 둡니다.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tool\configure_firebase.ps1 -GoogleServicesJson "$env:USERPROFILE\Downloads\google-services.json"
-flutter build apk --debug --target=lib/main.dart --dart-define-from-file=firebase.local.json --dart-define=ENABLE_FIREBASE_AI=false --dart-define=USE_AUTH_EMULATOR=false
+npm.cmd --prefix shared_backend ci
+.\shared_backend\run_emulators.ps1
 ```
 
-이 앱은 `Firebase.initializeApp(options: ...)`에 값을 직접 전달하므로 Google Services Gradle 플러그인을 추가할 필요가 없습니다. `firebase.example.json`은 필드 형식만 보여주는 빈 예제입니다. Android Studio의 **Additional run args**는 같은 Firebase/AI 설정을 받지만 위 빌드는 설치하지 않습니다. 기존 자료가 있는 기기는 [제거 없는 업데이트 경로](docs/FIREBASE_AI_SETUP.md#데이터가-있는-기기-업데이트)를 사용합니다. 설치 실패 시 `flutter run`/자동 시험의 제거·재설치 경로로 우회하지 않습니다.
-
-`firebase.local.json`과 원본 설정 파일은 Git에서 제외했습니다. 이 값은 Firebase 앱 식별용 클라이언트 설정입니다. 서비스 계정 개인 키·관리자 자격 증명·실제 사용자 비밀번호를 넣지 않습니다. 비밀번호의 검증과 인증 상태 보존은 Firebase SDK에 맡기며 SQLite에는 비밀번호를 저장하지 않습니다.
-
-## Firebase 프로젝트 없이 개발용 인증 시험
-
-Firebase Auth Emulator는 실제 서비스와 분리된 개발용 계정만 사용합니다. Android Studio의 가상 휴대폰과는 별개의 인증 시험 도구입니다. 아래는 별도 시험 공간을 준비한 뒤의 안내이며 이번 문서 정리에서 서비스를 실행하지 않았습니다. 이 모드도 앱의 일반 SQLite 경로를 사용하므로 로그인 계정 변경만으로 파일이 격리됐다고 가정하지 않습니다.
-
-PC에 Node.js와 Android 실행 환경을 준비한 뒤 터미널을 두 개 엽니다.
+**터미널 2**에서 시험용 앱을 실행합니다. 기기 ID는 `flutter devices` 결과에 맞게 바꿉니다.
 
 ```powershell
-# 터미널 1: 프로젝트 폴더에서 개발용 인증 서비스 시작
-npx --yes firebase-tools emulators:start --only auth --project demo-chaenggyeotshot
+$device = "emulator-5554"
+flutter run -d $device --debug --target=lib/main.dart --dart-define=USE_AUTH_EMULATOR=true --dart-define=USE_SHARED_EMULATORS=true --dart-define=ENABLE_SHARED_CHECKLISTS=true --dart-define=ENABLE_FIREBASE_AI=false --dart-define=ENABLE_NONCOMMERCIAL_WEATHER=false
 ```
+
+이 조합은 `.sharedemulator` 패키지와 별도 시험 DB를 사용합니다. 앱에서 테스트 계정을 만든 뒤 **새 여행 → 준비물 직접 추가 → 출발 체크 → 복귀 점검 → 기록 저장** 순서로 확인할 수 있습니다. 실제 AI와 날씨 조회는 꺼집니다. Android 가상 기기에서 PC로 연결하는 기본 주소는 `10.0.2.2`입니다. 포트와 두 계정 시험 절차는 [공유 개발 안내](shared_backend/README.md)에 있습니다.
+
+### 3. Firebase 프로젝트에 연결해 실행
+
+1. Firebase Authentication에서 이메일·비밀번호 로그인을 설정하고 Android 앱 패키지 `com.example.chaenggyeotshot`을 확인합니다.
+2. 프로젝트에 맞는 `google-services.json`을 준비합니다. 루트에 `firebase.local.json`이 이미 있다면 변환은 건너뜁니다.
+3. 먼저 AI와 실시간 공유를 끈 상태로 로그인과 개인 목록을 확인합니다.
 
 ```powershell
-# 터미널 2: Android 가상 기기용 일반 debug APK 빌드
-flutter build apk --debug --target=lib/main.dart --dart-define=USE_AUTH_EMULATOR=true --dart-define=ENABLE_FIREBASE_AI=false
+.\tool\configure_firebase.ps1 -GoogleServicesJson "$env:USERPROFILE\Downloads\google-services.json"
+flutter run -d $device --debug --target=lib/main.dart --dart-define-from-file=firebase.local.json --dart-define=ENABLE_FIREBASE_AI=false --dart-define=ENABLE_SHARED_CHECKLISTS=false
 ```
 
-위 빌드는 설치하지 않습니다. 검증한 APK는 [자료 보존 업데이트 경로](docs/FIREBASE_AI_SETUP.md#데이터가-있는-기기-업데이트)로만 반영합니다. 기본 인증 주소는 Android 에뮬레이터에서 PC를 가리키는 `10.0.2.2:9099`입니다. 실제 USB 휴대폰 시험을 따로 승인하고 기기 ID를 확인했다면 해당 기기에만 `adb -s <확인한 기기 ID> reverse tcp:9099 tcp:9099`를 설정하고 아래 호스트 값으로 빌드할 수 있습니다. 꺾쇠 값은 설명용이며 그대로 실행하지 않습니다.
+> **기존 자료가 있는 기기**에서는 앱을 제거하거나 데이터를 지우지 마세요. 같은 패키지와 서명인지 확인하고 보존본을 확보한 뒤 [데이터 유지 업데이트 절차](docs/FIREBASE_AI_SETUP.md#데이터가-있는-기기-업데이트)를 따르세요. 개인 여행과 사진은 기기에 저장되며 다른 휴대폰에 로그인해도 자동 복원되지 않습니다.
+
+## 모델 및 환경설정
+
+### 사진 분석과 여행 도우미
+
+두 기능 모두 Firebase AI Logic의 Gemini Developer API 경로를 사용합니다. 코드에 지정된 모델은 **`gemini-3.5-flash-lite`**, 추론 설정은 **`ThinkingLevel.minimal`**입니다. [모델 상수](lib/features/analysis/analysis_models.dart)와 [요청 구현](lib/features/analysis/firebase_analysis_gateway.dart)에서 확인할 수 있습니다.
+
+- **사진 분석**은 사용자가 전송을 확인한 뒤 사진 1~3장을 한 요청으로 보냅니다. 분석용 사본은 긴 변을 최대 1,024px로 줄입니다. 한 번에 최대 20개 후보를 찾거나 선택한 물품 최대 20개를 대조합니다. 수량 확인과 실제 수납·회수 체크는 별개입니다.
+- **도우미**는 전송 화살표를 누르면 바로 질문을 보냅니다. 입력창 위 **Google AI에 보내는 정보**에서 여행지·일정·날씨와 함께 보낼 최근 대화를 볼 수 있습니다. 준비물 이름은 직접 선택한 경우에만 이번 전송에 최대 20개 포함됩니다.
+- **인증**은 Firebase Authentication, 앱 검증은 App Check를 사용합니다. AI를 켜기 전에 Firebase AI Logic과 App Check를 설정하세요. Android 디버그 빌드는 등록한 개발 기기, 릴리스 빌드는 Play Integrity를 사용합니다. [AI 연결 안내](docs/FIREBASE_AI_SETUP.md)에서 설정과 제한을 확인하세요.
+
+### 실행 옵션
+
+[설정 예시](firebase.example.json)에 있는 `FIREBASE_API_KEY`, `FIREBASE_APP_ID`, `FIREBASE_MESSAGING_SENDER_ID`, `FIREBASE_PROJECT_ID`는 Firebase Android 클라이언트 값입니다. 별도의 Gemini API 키나 서비스 계정 비밀 키를 앱에 넣지 않습니다. 로컬 설정 파일과 서명 키는 Git에 올리지 않습니다.
+
+| 빌드 설정 | 기본값 | 역할 |
+| --- | --- | --- |
+| `ENABLE_FIREBASE_AI` | `false` | 사진 분석과 도우미를 켭니다. 인증 에뮬레이터에서는 비활성화됩니다. |
+| `ENABLE_NONCOMMERCIAL_WEATHER` | 디버그·프로파일에서 켜짐, 릴리스에서 꺼짐 | 비상업용 Open-Meteo 여행지 검색과 예보 조회를 사용합니다. |
+| `ENABLE_SHARED_CHECKLISTS` | `false` | Firestore 실시간 공동 목록을 켭니다. |
+| `SHARED_INVITE_HOST` | `invite.chaenggyeotshot.invalid` | 운영 공유에 사용할 검증된 HTTPS 호스트입니다. Android 앱 링크와 일치해야 합니다. |
+| `USE_AUTH_EMULATOR` | `false` | 디버그에서 로컬 인증을 사용합니다. 이 값만 켜면 일반 앱의 저장 경로를 사용합니다. |
+| `USE_SHARED_EMULATORS` | `false` | 로컬 인증과 실시간 공유도 함께 켜야 합니다. 별도 앱과 시험 저장소를 사용합니다. |
+
+옵션은 빌드 시 적용됩니다. 바꾼 뒤에는 앱을 완전히 다시 빌드합니다. [초기화 코드](lib/bootstrap.dart)와 [날씨 설정](lib/features/travel_tools/travel_weather_service.dart)이 실제 기본값의 기준입니다.
+
+### 개인 휴대폰용 APK
+
+기존 프로젝트 설정과 일치하는 서명 키가 있는 개발 환경에서만 아래 스크립트를 사용합니다. 개인 비상업용 날씨, AI와 실시간 공유를 켜고 패키지·서명·초대 호스트를 검사합니다.
 
 ```powershell
-flutter build apk --debug --target=lib/main.dart --dart-define=USE_AUTH_EMULATOR=true --dart-define=AUTH_EMULATOR_HOST=127.0.0.1 --dart-define=ENABLE_FIREBASE_AI=false
+.\tool\build_phone.ps1 -Mode release -AndroidSdk "$env:LOCALAPPDATA\Android\Sdk"
 ```
 
-이 모드는 debug 빌드에서만 허용합니다. 개발용 인증 서비스 재시작 시 계정이 사라질 수 있으므로 실제 계정이나 보존이 필요한 여행 자료를 시험에 사용하지 않습니다. 기본 `firebase.json`은 PC의 로컬 연결만 수신합니다.
-
-## 코드 구성
-
-```text
-lib/
-  main.dart                         # 시작점
-  bootstrap.dart                    # Firebase·SQLite 초기화와 실패 재시도
-  app.dart                          # 로그인 상태에 따른 화면 전환
-  features/auth/                    # 인증 경계, Firebase 연결, 로그인·회원가입 화면
-  features/trips/                   # SQLite 저장소, 계정별 상태, 여행·물품 화면·입력창
-test/                               # 실제 SQLite·계정 분리·화면 동작 시험
-integration_test/auth_storage_test.dart  # 실제 Android SDK와 개발용 인증 연결 시험
-tool/configure_firebase.ps1          # Android Firebase 설정 변환
-```
-
-SQLite 파일은 앱 전용 데이터베이스 폴더의 `chaenggyeotshot.db`이며 현재 스키마는 **v8**입니다. 기존12테이블의 ID·UID·전체 속성/체크·사진/분석·기록은 유지하고 `inspection_record_evidence`, `inspection_record_ai_results`2테이블만 추가합니다. 기존 기록에는 legacy 표식만 붙이고 당시 없던 사진/AI를 채우지 않습니다. 모든 조회/쓰기는 UID 소유권을 확인하며 실패 해결을 위해 DB를 삭제/초기화하지 않습니다.
-
-이름은 앞뒤 공백 제거 후 필수입니다. 수량은 기본 1·양의 정수, 메모는 선택이며 줄바꿈을 유지합니다. 동명 여행·준비물도 각기 별도 ID로 등록합니다.
-
-수정·삭제 메뉴는 여행과 준비물 옆의 **⋮**에 있습니다. 여행 삭제는 현재 준비물·출발·복귀 체크도 함께 삭제하며 확인창을 표시합니다. 저장된 점검 기록은 전체 기록에 별도로 남습니다. 이름·수량·메모 수정은 체크 상태를 유지합니다. 체크는 기기 저장 성공 뒤 화면과 진행률에 반영하며, 저장을 일부러 지연시키지 않습니다. 진행률은 수량 합이 아닌 등록 항목 수 기준입니다.
-
-v1 앱의 기존 여행·준비물은 기본 키·소유 UID·이름·수량·메모를 유지하고 출발 체크 열만 기본 미완료로 추가합니다. 앱 제거·데이터 초기화로 업그레이드하지 않습니다.
+결과 파일은 `outputs/chaenggyeotshot-phone-release.apk`입니다. 이 스크립트는 기기에 설치하거나 Firebase에 배포하지 않습니다. 현재 개인용 빌드는 기존 앱 업데이트를 위해 개발 서명을 사용합니다. 스토어 출시에는 별도 서명 설정이 필요합니다.
 
 ## 검증
 
 ```powershell
-dart format lib test integration_test
-flutter analyze --no-pub
-flutter test --no-pub
-flutter build apk --debug --dart-define=USE_AUTH_EMULATOR=true
+flutter analyze
+flutter test --no-pub --concurrency=2
+.\shared_backend\run_emulators.ps1 -Test
 ```
 
-개발용 인증 서비스를 켠 상태에서 Android 통합 시험은 별도로 실행합니다.
+마지막 명령은 터미널 1의 에뮬레이터를 종료한 뒤 실행합니다. Flutter 기본 테스트에서는 모의 AI 응답을 사용합니다. 구형 DB 보존 시험 한 건은 `PHOTO_MIGRATION_SNAPSHOT`에 v4 DB 사본 경로를 지정했을 때만 실행됩니다. 실기기 인증, 실제 AI 응답과 두 휴대폰 간 동기화는 로컬 테스트와 별도로 확인해야 합니다.
 
-```powershell
-flutter test integration_test/auth_storage_test.dart --no-uninstall --device-id=<Android기기ID>
-```
+## 코드와 문서
 
-2026-10-29 확인: SQLite 파일 재연결 보존·소유자 분리·타 여행 접근 차단·입력 검증·동명 항목, 이전 세션의 늦은 결과 차단, 회원가입·로그인 오류·등록·취소·저장 실패·계정 변경 화면 테스트 **15개 통과**, Android debug APK 빌드 성공. 위젯 시험의 인증 경계는 모의 인증이며 실제 Firebase 클라우드 가입 시험을 뜻하지 않습니다. Pixel_9_Pro Android 가상 기기에서 실제 Firebase SDK + Auth Emulator로 회원가입·로그아웃·재로그인, 네이티브 SQLite 재연결 보존·계정 분리 통합 시험 1개도 통과했습니다. 이후 실제 Firebase 설정으로 Android 앱을 실행했고, 사용자가 회원가입 후 준비물 수동 등록까지 정상 동작한다고 확인했습니다. 이는 사용자 확인 결과이며 자동화된 클라우드 계정 시험을 추가 수행했다는 뜻은 아닙니다.
+| 위치 | 역할 |
+| --- | --- |
+| [여행과 준비물](lib/features/trips/) | 여행 선택, 일정, 표지, 점검 화면과 SQLite v16 저장소 |
+| [사진](lib/features/photos/) · [묶음](lib/features/bundles/) · [판정 검토](lib/features/open_items/) | 사진 보관, 분석 대상 선택, 후보 검토와 근거 확인 |
+| [저장 보호](lib/features/storage/) · [점검 기록](lib/features/records/) | DB 구조 검증, 복구 상태, 저장 당시 사진과 판정 관리 |
+| [날씨](lib/features/travel_tools/) · [여행 도우미](lib/features/travel_assistant/) | 현지 예보, 추천, 여행별 문답과 질문 전송 |
+| [동행자 공유](lib/features/shared_checklists/) · [Firestore 규칙](shared_backend/firestore.rules) | 참여 권한, 초대 수락과 단계별 공동 체크 |
 
-Codex 환경에서는 Flutter 실행기의 SDK Git 조회 제한 때문에 설치된 Flutter 도구를 직접 호출하는 임시 래퍼를 사용했습니다. `work/`는 캐시·로그·중간 산출물이며 Git·정적 분석에서 제외합니다. SDK 원본은 수정하지 않았습니다.
-
-## 다음 개발
-
-사진 입력은 사용자 승인한 [사진 설계](docs/superpowers/specs/2026-10-30-photo-input-design.md)대로 구현했습니다. 사용 확정 전 후보·교체 취소/실패·기기 보관·복구·SQLite v5와 기존 기록 보존의 검증·제한은 [사진 입력 보고](docs/PHOTO_INPUT_STATUS.md)를 참조하세요.
-
-사용자가 승인한 [점검 기록 설계안](docs/superpowers/specs/2026-10-29-inspection-records-design.md)과 [구현 계획](docs/superpowers/plans/2026-10-29-inspection-records.md)에 따라 기록 기능을 구현했습니다. 상세 결과는 [검증 보고](docs/INSPECTION_RECORD_STATUS.md)를 참조하세요.
-
-복귀 기능은 [승인된 설계](docs/superpowers/specs/2026-10-29-return-checklist-design.md)대로 구현했습니다. 여행을 열고 **복귀**를 누릅니다. **복귀 대상 관리**에서 제외·재포함하고 **구입품 추가**로 복귀 전용 물품을 등록합니다. 제외한 항목도 관리창의 ⋮에서 수정·삭제할 수 있습니다.
-
-복귀 체크는 최초 미완료이며 재진입·재실행·대상 제외/재포함 후에도 유지됩니다. 복귀 전용은 출발 목록·진행률에서 빠집니다. v2의 기존 출발 체크는 유지하며 복귀 정보 열만 추가합니다. 단계·필터 전환은 체크를 초기화하지 않습니다.
-
-검토용 문서: [여행·준비물 수정/삭제와 출발 체크리스트 설계안](docs/superpowers/specs/2026-10-29-departure-checklist-design.md). 기존 SQLite 자료를 보존하는 확장, 진행률·미완료 필터·자동 저장 및 실패 처리를 정리했습니다. 사용자 승인한 이름·수량·메모 수정 시 체크 유지와 저장 성공 후 화면 반영 정책으로 구현했습니다.
-
-다음은 Gemini 사전 인식 시험·AI 분석과 분석 결과의 기록 확장을 설계합니다. 기존 BR·AC와 미결정 사항을 먼저 확인하며, 사진 입력 완료를 AI 분석·분석 기록 완료로 표시하지 않습니다.
-
-
-### 출발 체크리스트 추가 검증
-
-저장소·컨트롤러·화면 시험 37개와 Android 네이티브 저장소·화면 통합 시험 2개를 통과했습니다. Android 통합 시험은 실제 사용자 DB와 별도 파일을 사용합니다. 실행 도구의 자동 앱 제거를 막기 위해 반드시 다음 옵션을 사용합니다.
-
-```powershell
-flutter test integration_test/checklist_storage_test.dart --no-uninstall --device-id=<Android기기ID>
-```
-
-시험 앱 실행 후에는 실제 Firebase 설정을 사용하는 main 앱을 다시 실행합니다. 가상 기기에서 체크 저장 20회는 13.29~22.73ms, 중앙값 15.74ms였으며 기기·디스크 상태에 따른 지연을 보장하는 수치는 아닙니다. 세부 결과와 기존 DB 보존 확인은 docs/DEPARTURE_CHECKLIST_STATUS.md를 참조합니다.
-
-### 복귀 점검 검증
-
-단위·위젯 시험 51개 통과. Android 시험은 별도 DB와 앱 제거 방지 옵션으로 실행합니다. 기존 자료 보존·Android 결과는 [복귀 검증 보고](docs/RETURN_CHECKLIST_STATUS.md)를 참조합니다.
-
-```powershell
-flutter test integration_test/return_checklist_test.dart --no-uninstall --device-id=<Android기기ID>
-```
-
-### 복귀 전용 수정창 보완
-
-복귀 전용 안내문과 이름 입력창 라벨의 겹침을 수정했습니다. 기본·확대 글자 크기 회귀 시험 포함 전체 53개, Android 통합 2개를 통과했습니다. 실제 앱을 데이터 유지 업데이트했고 기존 여행·준비물·두 체크 전후 값이 일치했습니다. [검증 기록](docs/RETURN_EDITOR_UI_FIX.md)을 참조하세요.
-
-2026-10-30 전체 기록 설계 구현을 승인받아 아래 기능을 추가했습니다.
-
-### 점검 기록 사용·최신 검증 (2026-10-30)
-
-1. 여행을 열고 출발 또는 복귀에서 **기록 저장**을 누릅니다. 미완료가 남아 있어도 **이 상태로 저장**할 수 있습니다. 대상이0개면 준비물/복귀 대상을 먼저 추가합니다.
-2. 저장 안내의 **기록 보기**, 여행 상세 상단 시계 아이콘 **이 여행 기록**, 나의 여행 상단 시계 아이콘 **점검 기록**에서 조회합니다. 전체/출발/복귀 필터와 추가 읽기가 가능합니다.
-3. 기록 상세는 저장 당시 상태를 읽기 전용으로 보여줍니다. 현재 준비물을 수정하거나 여행을 삭제해도 그대로 남습니다.
-4. 기록의 ⋮ → **기록 삭제**로 그 기록만 삭제합니다. 현재 여행·준비물·두 체크·다른 기록은 유지합니다.
-
-명시적으로 다시 저장하면 새 시점 기록이 추가되며, 같은 저장창의 재시도·연속 탭은 한 건으로 처리합니다. 기록 저장/삭제가 체크를 초기화하지 않습니다. v3→v4는 기록 테이블·인덱스만 추가하고 기존 데이터는 유지합니다. 과거 기록을 임의 생성하지 않습니다.
-
-전체 시험74개, Android 기록 통합2개, 정적 분석·일반 debug APK 빌드/데이터 유지 업데이트를 통과했습니다. 실제 사용자 DB의 전체 원본 값과 두 체크·대상/전용 플래그도 전후 일치했습니다. [검증 보고서](docs/INSPECTION_RECORD_STATUS.md)를 확인하세요.
-
-```powershell
-flutter test integration_test/inspection_record_test.dart --no-pub --no-uninstall --device-id=<Android기기ID>
-```
-
-### 청록색 공통 테마·점검 화면 (2026-10-30)
-
-승인 시안을 공통 Material 3 테마와 출발·복귀 점검 화면에 적용했습니다. 상단 분할 버튼으로 단계를 선택하고, 준비물 이름·수량·메모 영역에서도 직접 체크할 수 있습니다. 편집 메뉴는 체크와 별도이며 하단의 **기록 저장**, **준비물 추가 / 구입품 추가**를 사용합니다. 큰 글자에서는 내용이 줄바꿈하고 헤더와 목록이 함께 스크롤됩니다.
-
-기존 SQLite v4·단계별 독립 체크·미완료 기록 저장은 유지합니다. 최종 단위/화면78개·Android 복귀/기록4개 통과, 정적 분석·일반 debug 앱 업데이트/실행·hot reload와 실제 사용자 DB 전후 동일을 확인했습니다. 상세 범위와 미검증 사항은 [청록색 UI 검증 보고](docs/TEAL_CHECKLIST_STATUS.md)를 참조하세요.
-
-Flash-Lite/MINIMAL은 현재 기본 모델입니다. `FIREBASE_AI_FLASH_LITE_TRIAL` 옵션은 필요 없으며 남아 있어도 모델을 바꾸지 않습니다. 기존 Firebase 설정과 `ENABLE_FIREBASE_AI` 활성화 옵션은 유지합니다. [기본 실행 방법](docs/FIREBASE_AI_SETUP.md#flash-lite-기본-실행), [실측 결과·자료 보존·한계](docs/FLASH_LITE_TRIAL_STATUS.md)를 참조하세요.
+[서비스 개요와 시스템 아키텍처](docs/SERVICE_OVERVIEW.md) · [공유 검증 기록](docs/SHARED_CHECKLIST_STATUS.md) · [사진 분석 구현](docs/OPEN_ITEM_RECOGNITION_STATUS.md) · [자료 보호와 복구](docs/STORAGE_RECOVERY_STATUS.md) · [로그인 배경 사진 출처](docs/AUTH_PHOTOS.md) · [제품 요구사항](PROJECT_CONTEXT.md)

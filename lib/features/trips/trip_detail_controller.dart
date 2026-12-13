@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../open_items/open_models.dart';
 import '../storage/storage_failure.dart';
 import 'trip_controller.dart';
 import 'trip_models.dart';
@@ -7,8 +8,13 @@ import 'trip_repository.dart';
 import 'return_review_models.dart';
 
 class TripDetailController extends ChangeNotifier {
-  TripDetailController({required this.session, required this.trip});
+  TripDetailController({
+    required this.session,
+    required this.trip,
+    this.isSessionCurrent,
+  });
   final TripController session;
+  final bool Function()? isSessionCurrent;
   Trip trip;
   List<PackingItem> items = [];
   bool loading = false;
@@ -28,7 +34,15 @@ class TripDetailController extends ChangeNotifier {
       <int, ({PackingItem expected, String name, int quantity, String memo})>{};
   final _uncertainDeletes = <int>{};
   bool _uncertainTripDelete = false;
-  bool get _active => !_disposed && session.active;
+  final _importantChanges =
+      <int, ({bool desired, bool unknown, String message})>{};
+  int _importantGeneration = 0;
+  int? savingImportantId;
+  String? importantError(int itemId) => _importantChanges[itemId]?.message;
+  bool importantUnknown(int itemId) =>
+      _importantChanges[itemId]?.unknown ?? false;
+  bool get _active =>
+      !_disposed && session.active && isSessionCurrent?.call() != false;
   ChecklistStage stage = ChecklistStage.departure;
   bool get returning => stage == ChecklistStage.returning;
   List<PackingItem> get targetItems =>
@@ -37,9 +51,18 @@ class TripDetailController extends ChangeNotifier {
       targetItems.where((item) => item.isCheckedFor(stage)).length;
   double get progress =>
       targetItems.isEmpty ? 0 : completedCount / targetItems.length;
-  List<PackingItem> get visibleItems => targetItems
-      .where((item) => !onlyIncomplete || !item.isCheckedFor(stage))
-      .toList(growable: false);
+  List<PackingItem> get visibleItems {
+    final visible = targetItems
+        .where((item) => !onlyIncomplete || !item.isCheckedFor(stage))
+        .toList();
+    bool priority(PackingItem item) =>
+        item.isImportant && !item.isCheckedFor(stage);
+    visible.sort((a, b) {
+      final group = (priority(a) ? 0 : 1).compareTo(priority(b) ? 0 : 1);
+      return group != 0 ? group : a.id.compareTo(b.id);
+    });
+    return visible;
+  }
 
   void changeStage(ChecklistStage selected) {
     if (!_active || session.mutating || deleted || stage == selected) return;
@@ -137,6 +160,31 @@ class TripDetailController extends ChangeNotifier {
     return review;
   }
 
+  Future<ReturnCheckReview> refreshReturnReviewAfterVerdict(
+    ReturnCheckReview review,
+    OpenResult saved,
+  ) async {
+    final generation = _returnReviewGeneration;
+    bool current() =>
+        _active &&
+        !deleted &&
+        returning &&
+        !_returnReviewOutcomeUnknown &&
+        !session.mutating &&
+        identical(_returnReview, review) &&
+        generation == _returnReviewGeneration;
+    if (!current()) throw const ReturnReviewStaleException();
+    final next = await _returnReviewRepository.prepareReturnReview(
+      session.ownerId,
+      trip.id,
+    );
+    if (!current() || !review.acceptsSavedVerdict(next, saved)) {
+      throw const ReturnReviewStaleException();
+    }
+    _returnReview = next;
+    return next;
+  }
+
   Future<void> applyReturnReview(
     ReturnCheckReview review,
     Map<int, bool> choices,
@@ -219,9 +267,14 @@ class TripDetailController extends ChangeNotifier {
 
   void _applyItems(List<PackingItem> updated) {
     items = List.unmodifiable(updated);
+    _importantChanges.removeWhere(
+      (id, _) => !items.any((item) => item.id == id),
+    );
     trip = Trip(
       id: trip.id,
       name: trip.name,
+      plan: trip.plan,
+      coverCredit: trip.coverCredit,
       itemCount: items.length,
       completedCount: items
           .where((item) => !item.isReturnOnly && item.departureChecked)
@@ -282,19 +335,116 @@ class TripDetailController extends ChangeNotifier {
     }
   }
 
-  Future<void> addItem(String name, int quantity, String memo) async {
-    final selected = stage;
-    await _write(
-      () =>
-          (selected == ChecklistStage.departure
-          ? session.repository.addItem
-          : session.repository.addReturnItem)(
+  Future<bool> setImportant(int itemId, bool important) async {
+    if (!_active || session.mutating || deleted) return false;
+    final pending = _importantChanges[itemId];
+    if (pending != null && pending.desired != important) return false;
+    if (!items.any((item) => item.id == itemId)) return false;
+    final generation = ++_importantGeneration;
+    bool current() => _active && !deleted && generation == _importantGeneration;
+    var resolving = pending?.unknown ?? false;
+    List<PackingItem>? latest;
+    savingImportantId = itemId;
+    notifyListeners();
+    try {
+      await _write(
+        () async {
+          if (resolving) {
+            // The previous write has settled before this explicit read/retry.
+            latest = await session.listItems(trip.id);
+            if (!current()) throw const TripAccessException();
+            final stored = latest!
+                .where((item) => item.id == itemId)
+                .firstOrNull;
+            if (stored == null) {
+              _importantChanges.remove(itemId);
+              _applyItems(latest!);
+              throw const TripAccessException();
+            }
+            resolving = false;
+            if (stored.isImportant == important) return stored;
+          }
+          return session.repository.setImportant(
             session.ownerId,
             trip.id,
-            name,
-            quantity,
-            memo,
-          ),
+            itemId,
+            important,
+            isCurrent: current,
+          );
+        },
+        (saved) {
+          if (!current()) return;
+          _importantChanges.remove(itemId);
+          _applyItems(
+            (latest ?? items)
+                .map((item) => item.id == saved.id ? saved : item)
+                .toList(),
+          );
+        },
+      );
+      return current();
+    } catch (error) {
+      if (current() && items.any((item) => item.id == itemId)) {
+        final failure = StorageFailure.classify(error, write: true);
+        final unknown =
+            resolving ||
+            failure.resultUncertain ||
+            failure.cause == StorageFailureCause.resultUnknown;
+        _importantChanges[itemId] = (
+          desired: important,
+          unknown: unknown,
+          message: unknown
+              ? '중요 표시 저장 결과를 확인하지 못했어요. 마지막 확인 상태를 표시해요.'
+              : '${failure.message} 중요 표시는 마지막 확인 상태예요.',
+        );
+        notifyListeners();
+      }
+      return false;
+    } finally {
+      if (current()) {
+        savingImportantId = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<bool> retryImportant(int itemId) async {
+    final pending = _importantChanges[itemId];
+    if (pending == null) return false;
+    return setImportant(itemId, pending.desired);
+  }
+
+  Future<void> addItem(
+    String name,
+    int quantity,
+    String memo, [
+    PackingCategory category = PackingCategory.unclassified,
+  ]) async {
+    final selected = stage;
+    final storage = session.repository;
+    await _write(
+      () =>
+          storage is PackingCategoryRepository &&
+              category != PackingCategory.unclassified
+          ? (storage as PackingCategoryRepository).addCategorizedItem(
+              session.ownerId,
+              trip.id,
+              name,
+              quantity,
+              memo,
+              category,
+              returnOnly: selected == ChecklistStage.returning,
+              isCurrent: () => _active && !deleted,
+            )
+          : (selected == ChecklistStage.departure
+                ? storage.addItem
+                : storage.addReturnItem)(
+              session.ownerId,
+              trip.id,
+              name,
+              quantity,
+              memo,
+            ),
       (saved) => _applyItems([...items, saved]),
     );
   }
@@ -317,8 +467,9 @@ class TripDetailController extends ChangeNotifier {
     int itemId,
     String name,
     int quantity,
-    String memo,
-  ) async {
+    String memo, [
+    PackingCategory? category,
+  ]) async {
     List<PackingItem>? latest;
     await _write(
       () async {
@@ -339,7 +490,13 @@ class TripDetailController extends ChangeNotifier {
               '이 준비물은 현재 목록에 없어요. 입력은 유지했으니 목록을 확인해주세요.',
             );
           }
-          if (_sameEditable(current, name.trim(), quantity, memo.trim())) {
+          if (_sameEditable(
+            current,
+            name.trim(),
+            quantity,
+            memo.trim(),
+            category,
+          )) {
             _uncertainEdits.remove(itemId);
             return current;
           }
@@ -348,6 +505,7 @@ class TripDetailController extends ChangeNotifier {
             expected.name,
             expected.quantity,
             expected.memo,
+            category == null ? null : expected.category,
           )) {
             _applyItems(latest!);
             _uncertainEdits[itemId] = (
@@ -363,14 +521,27 @@ class TripDetailController extends ChangeNotifier {
           expected = current;
         }
         try {
-          final saved = await session.repository.updateItem(
-            session.ownerId,
-            trip.id,
-            itemId,
-            name,
-            quantity,
-            memo,
-          );
+          final storage = session.repository;
+          final saved = category != null && storage is PackingCategoryRepository
+              ? await (storage as PackingCategoryRepository)
+                    .updateCategorizedItem(
+                      session.ownerId,
+                      trip.id,
+                      itemId,
+                      name,
+                      quantity,
+                      memo,
+                      category,
+                      isCurrent: () => _active && !deleted,
+                    )
+              : await storage.updateItem(
+                  session.ownerId,
+                  trip.id,
+                  itemId,
+                  name,
+                  quantity,
+                  memo,
+                );
           _uncertainEdits.remove(itemId);
           return saved;
         } on StorageFailure catch (failure) {
@@ -398,8 +569,13 @@ class TripDetailController extends ChangeNotifier {
     PackingItem item,
     String name,
     int quantity,
-    String memo,
-  ) => item.name == name && item.quantity == quantity && item.memo == memo;
+    String memo, [
+    PackingCategory? category,
+  ]) =>
+      item.name == name &&
+      item.quantity == quantity &&
+      item.memo == memo &&
+      (category == null || item.category == category);
 
   Future<void> deleteItem(int itemId) => _write<void>(() async {
     if (_uncertainDeletes.contains(itemId)) {
@@ -423,14 +599,14 @@ class TripDetailController extends ChangeNotifier {
     }
   }, (_) => _applyItems(items.where((item) => item.id != itemId).toList()));
 
-  Future<void> rename(String name) async {
+  Future<void> rename(String name, {TripPlan? plan}) async {
     session.ensureActive();
     if (!_active || deleted) throw const TripAccessException();
     if (!hasLoaded) throw const RegistrationException('준비물 목록을 먼저 불러와주세요.');
     ++_generation;
     loading = false;
     try {
-      final saved = await session.renameTrip(trip.id, name);
+      final saved = await session.renameTrip(trip.id, name, plan: plan);
       if (!_active) return;
       trip = saved;
       loadError = null;
@@ -478,6 +654,7 @@ class TripDetailController extends ChangeNotifier {
     invalidateReturnReviews();
     _disposed = true;
     ++_generation;
+    ++_importantGeneration;
     super.dispose();
   }
 }

@@ -35,7 +35,7 @@ void main() {
     'v2 upgrade preserves every old value and departure check across reopening',
     () async {
       final db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), tripDatabaseVersion);
       final items = await repo.listItems('alice', 41);
       expect(items.map((dynamic i) => i.id), [81, 82]);
       expect(items.first.name, '수건');

@@ -1,8 +1,82 @@
 part of '../trips/trip_repository.dart';
 
-// Semantic v10 contract, from the app-created isolated fixture. Compare metadata
+// Semantic storage contract, from the app-created isolated fixture. Compare metadata
 // and constraint tokens; ALTER column layout and platform tables are independent.
 const _storageSchemaContractJson = r'''{
+  "travel_chat_turns": {
+    "columns": [
+      ["sequence","INTEGER",0,null,1],
+      ["trip_id","INTEGER",1,null,0],
+      ["request_id","TEXT",1,null,0],
+      ["question","TEXT",1,null,0],
+      ["advice_json","TEXT",1,null,0]
+    ],
+    "foreignKeys": [[["trips","trip_id","id","NO ACTION","CASCADE","NONE"]]],
+    "indexes": [{"unique":1,"origin":"u","partial":0,"terms":[["trip_id",0,"BINARY"],["request_id",0,"BINARY"]],"sql":null}],
+    "sql": "CREATE TABLE travel_chat_turns (sequence INTEGER PRIMARY KEY, trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE, request_id TEXT NOT NULL CHECK(length(trim(request_id)) > 0), question TEXT NOT NULL CHECK(length(question) BETWEEN 1 AND 320), advice_json TEXT NOT NULL, UNIQUE(trip_id, request_id))"
+  },
+  "trip_covers": {"columns":[["trip_id","INTEGER",0,null,1],["image","BLOB",1,null,0],["credit","TEXT",1,null,0]],"foreignKeys":[[["trips","trip_id","id","NO ACTION","CASCADE","NONE"]]],"indexes":[],"sql":"CREATE TABLE trip_covers (trip_id INTEGER PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE, image BLOB NOT NULL CHECK(length(image) BETWEEN 1 AND 850000), credit TEXT NOT NULL)"},
+  "trip_import_receipts": {
+    "columns": [
+      [
+        "owner_id",
+        "TEXT",
+        1,
+        null,
+        1
+      ],
+      [
+        "request_id",
+        "TEXT",
+        1,
+        null,
+        2
+      ],
+      [
+        "request_payload",
+        "TEXT",
+        0,
+        null,
+        0
+      ],
+      [
+        "created_trip_id",
+        "INTEGER",
+        1,
+        null,
+        0
+      ],
+      [
+        "state",
+        "TEXT",
+        1,
+        null,
+        0
+      ]
+    ],
+    "foreignKeys": [],
+    "indexes": [
+      {
+        "unique": 1,
+        "origin": "pk",
+        "partial": 0,
+        "terms": [
+          [
+            "owner_id",
+            0,
+            "BINARY"
+          ],
+          [
+            "request_id",
+            0,
+            "BINARY"
+          ]
+        ],
+        "sql": null
+      }
+    ],
+    "sql": "CREATE TABLE trip_import_receipts (\n    owner_id TEXT NOT NULL CHECK(length(trim(owner_id))>0),\n    request_id TEXT NOT NULL CHECK(length(trim(request_id))>0),\n    request_payload TEXT,\n    created_trip_id INTEGER NOT NULL CHECK(created_trip_id>0),\n    state TEXT NOT NULL CHECK(state IN ('saved','deleted')),\n    CHECK((state='saved' AND request_payload IS NOT NULL) OR (state='deleted' AND request_payload IS NULL)),\n    PRIMARY KEY(owner_id,request_id))"
+  },
   "ai_analyses": {
     "columns": [
       [
@@ -2833,6 +2907,13 @@ const _storageSchemaContractJson = r'''{
         1,
         null,
         0
+      ],
+      [
+        "suggested_category",
+        "TEXT",
+        0,
+        null,
+        0
       ]
     ],
     "foreignKeys": [
@@ -2867,7 +2948,7 @@ const _storageSchemaContractJson = r'''{
         "sql": null
       }
     ],
-    "sql": "CREATE TABLE open_analysis_subjects (\n      analysis_id INTEGER NOT NULL REFERENCES open_analysis_runs(id) ON DELETE CASCADE,subject_key TEXT NOT NULL,source_item_id INTEGER,\n      comparison_name TEXT NOT NULL,hint TEXT NOT NULL,profile_revision INTEGER NOT NULL,context_revision INTEGER NOT NULL,\n      indistinguishable INTEGER NOT NULL CHECK(indistinguishable IN (0,1)),PRIMARY KEY(analysis_id,subject_key))"
+    "sql": "CREATE TABLE open_analysis_subjects (\n      analysis_id INTEGER NOT NULL REFERENCES open_analysis_runs(id) ON DELETE CASCADE,subject_key TEXT NOT NULL,source_item_id INTEGER,\n      comparison_name TEXT NOT NULL,hint TEXT NOT NULL,profile_revision INTEGER NOT NULL,context_revision INTEGER NOT NULL,\n      indistinguishable INTEGER NOT NULL CHECK(indistinguishable IN (0,1)),PRIMARY KEY(analysis_id,subject_key), suggested_category TEXT CHECK(suggested_category IS NULL OR suggested_category IN ('unclassified','documents','clothing','toiletries','electronics','other')))"
   },
   "open_item_profiles": {
     "columns": [
@@ -3027,6 +3108,13 @@ const _storageSchemaContractJson = r'''{
         1,
         null,
         0
+      ],
+      [
+        "bounding_box",
+        "TEXT",
+        0,
+        null,
+        0
       ]
     ],
     "foreignKeys": [
@@ -3074,7 +3162,7 @@ const _storageSchemaContractJson = r'''{
         "sql": null
       }
     ],
-    "sql": "CREATE TABLE open_photo_findings (\n      analysis_id INTEGER NOT NULL,subject_key TEXT NOT NULL,slot TEXT NOT NULL CHECK(slot IN ('P1','P2','P3')),photo_id TEXT NOT NULL,\n      original_verdict TEXT NOT NULL CHECK(original_verdict IN ('seen','not_seen','uncertain')),original_reason TEXT NOT NULL CHECK(length(trim(original_reason))>0 AND length(original_reason)<=120),\n      PRIMARY KEY(analysis_id,subject_key,slot),FOREIGN KEY(analysis_id,subject_key) REFERENCES open_analysis_subjects(analysis_id,subject_key) ON DELETE CASCADE)"
+    "sql": "CREATE TABLE open_photo_findings (\n      analysis_id INTEGER NOT NULL,subject_key TEXT NOT NULL,slot TEXT NOT NULL CHECK(slot IN ('P1','P2','P3')),photo_id TEXT NOT NULL,\n      original_verdict TEXT NOT NULL CHECK(original_verdict IN ('seen','not_seen','uncertain')),original_reason TEXT NOT NULL CHECK(length(trim(original_reason))>0 AND length(original_reason)<=120),\n      PRIMARY KEY(analysis_id,subject_key,slot),FOREIGN KEY(analysis_id,subject_key) REFERENCES open_analysis_subjects(analysis_id,subject_key) ON DELETE CASCADE, bounding_box TEXT CHECK(bounding_box IS NULL OR length(bounding_box)<=256))"
   },
   "packing_item_ai_types": {
     "columns": [
@@ -3222,6 +3310,20 @@ const _storageSchemaContractJson = r'''{
         1,
         "0",
         0
+      ],
+      [
+        "is_important",
+        "INTEGER",
+        1,
+        "0",
+        0
+      ],
+      [
+        "category",
+        "TEXT",
+        1,
+        "'unclassified'",
+        0
       ]
     ],
     "foreignKeys": [
@@ -3256,7 +3358,7 @@ const _storageSchemaContractJson = r'''{
         "sql": "CREATE INDEX items_by_trip ON packing_items(trip_id, id)"
       }
     ],
-    "sql": "CREATE TABLE packing_items (id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE RESTRICT, name TEXT NOT NULL CHECK(length(trim(name)) > 0), quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity > 0), memo TEXT NOT NULL DEFAULT '', departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1)), return_checked INTEGER NOT NULL DEFAULT 0 CHECK(return_checked IN (0, 1)), return_target INTEGER NOT NULL DEFAULT 1 CHECK(return_target IN (0, 1)), is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1)))"
+    "sql": "CREATE TABLE packing_items (id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE RESTRICT, name TEXT NOT NULL CHECK(length(trim(name)) > 0), quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity > 0), memo TEXT NOT NULL DEFAULT '', departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1)), return_checked INTEGER NOT NULL DEFAULT 0 CHECK(return_checked IN (0, 1)), return_target INTEGER NOT NULL DEFAULT 1 CHECK(return_target IN (0, 1)), is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1)), is_important INTEGER NOT NULL DEFAULT 0 CHECK(is_important IN (0, 1)), category TEXT NOT NULL DEFAULT 'unclassified' CHECK(category IN ('unclassified','documents','clothing','toiletries','electronics','other')))"
   },
   "pending_photo_request": {
     "columns": [
@@ -3890,7 +3992,29 @@ const _storageSchemaContractJson = r'''{
         1,
         null,
         0
-      ]
+      ],
+      [
+        "destination",
+        "TEXT",
+        1,
+        "''",
+        0
+      ],
+      [
+        "start_date",
+        "TEXT",
+        0,
+        null,
+        0
+      ],
+      [
+        "end_date",
+        "TEXT",
+        0,
+        null,
+        0
+      ],
+      ["weather_selection","TEXT",0,null,0]
     ],
     "foreignKeys": [],
     "indexes": [
@@ -3913,7 +4037,7 @@ const _storageSchemaContractJson = r'''{
         "sql": "CREATE INDEX trips_by_owner ON trips(owner_id, id)"
       }
     ],
-    "sql": "CREATE TABLE trips (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id TEXT NOT NULL CHECK(length(trim(owner_id)) > 0), name TEXT NOT NULL CHECK(length(trim(name)) > 0))"
+    "sql": "CREATE TABLE trips (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id TEXT NOT NULL CHECK(length(trim(owner_id)) > 0), name TEXT NOT NULL CHECK(length(trim(name)) > 0), destination TEXT NOT NULL DEFAULT '' CHECK(destination=trim(destination)), start_date TEXT CHECK(start_date IS NULL OR start_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'), end_date TEXT CHECK((start_date IS NULL AND end_date IS NULL) OR (start_date IS NOT NULL AND end_date IS NOT NULL AND end_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND end_date>=start_date)), weather_selection TEXT)"
   }
 }''';
 final _storageSchemaContract =

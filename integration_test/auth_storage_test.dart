@@ -1,9 +1,10 @@
+import 'dart:io';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as path;
-import 'package:sqflite/sqflite.dart';
 import 'package:chaenggyeotshot/features/auth/firebase_auth_gateway.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
@@ -23,13 +24,17 @@ void main() {
           defaultValue: '10.0.2.2',
         ),
         9099,
+        // An explicit loopback host uses adb reverse, even when offline.
+        automaticHostMapping: false,
       );
       final gateway = FirebaseAuthGateway(auth);
       final stamp = DateTime.now().microsecondsSinceEpoch;
       final aliceEmail = 'alice-$stamp@example.test';
       const password = 'EmulatorOnly123!';
+      // Resolve Android's user-0 alias before checking the marker subtree.
+      final root = await Directory.systemTemp.createTemp('auth-storage-');
       final databasePath = path.join(
-        await getDatabasesPath(),
+        await root.resolveSymbolicLinks(),
         'integration-$stamp.db',
       );
       var repository = await SqliteTripRepository.open(
@@ -64,7 +69,11 @@ void main() {
       } finally {
         await gateway.signOut();
         await repository.close();
-        await deleteDatabase(databasePath);
+        if (!path.isWithin(Directory.systemTemp.path, root.path) ||
+            !path.basename(root.path).startsWith('auth-storage-')) {
+          throw StateError('Unexpected test directory');
+        }
+        await root.delete(recursive: true);
       }
     },
   );

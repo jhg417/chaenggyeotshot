@@ -1,6 +1,25 @@
 # Miscellaneous
 work/
 .superpowers/
+/.agents/
+/outputs/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pem
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+*firebase-adminsdk*.json
+service-account*.json
+serviceAccount*.json
 firebase.local.json
 google-services.json
 firebase-debug.log

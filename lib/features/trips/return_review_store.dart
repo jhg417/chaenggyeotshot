@@ -22,7 +22,7 @@ class _ReturnReviewStore {
       '''SELECT p.*, m.type_key, m.mapping_revision
       FROM packing_items p LEFT JOIN packing_item_ai_types m
       ON m.item_id=p.id AND m.trip_id=p.trip_id AND m.owner_id=?
-      WHERE p.trip_id=? AND p.return_target=1 ORDER BY p.id''',
+      WHERE p.trip_id=? ORDER BY p.id''',
       [ownerId, tripId],
     );
     final photoRows = await txn.query(
@@ -45,9 +45,11 @@ class _ReturnReviewStore {
     );
     final metadata = [
       for (final row in rows)
-        Map<String, Object?>.from(row)
-          ..remove('departure_checked')
-          ..remove('return_checked'),
+        if (row['return_target'] == 1)
+          Map<String, Object?>.from(row)
+            ..remove('departure_checked')
+            ..remove('is_important')
+            ..remove('return_checked'),
     ];
     final bundle = await _BundleStore(db)
         ._overview(txn, ownerId, tripId, ChecklistStage.returning);
@@ -66,11 +68,11 @@ class _ReturnReviewStore {
         whereArgs: [ownerId, tripId, ChecklistStage.returning.name],
         orderBy: 'id',
       ),
-      await txn.rawQuery(
-        'SELECT i.* FROM open_analysis_item_results i JOIN open_analysis_runs a ON a.id=i.analysis_id WHERE a.owner_id=? AND a.trip_id=? AND a.stage=? ORDER BY i.analysis_id,i.source_item_id',
-        [ownerId, tripId, ChecklistStage.returning.name],
-      ),
     ];
+    final openResults = await txn.rawQuery(
+      'SELECT i.* FROM open_analysis_item_results i JOIN open_analysis_runs a ON a.id=i.analysis_id WHERE a.owner_id=? AND a.trip_id=? AND a.stage=? ORDER BY i.analysis_id,i.source_item_id',
+      [ownerId, tripId, ChecklistStage.returning.name],
+    );
     final setRows = await txn.query(
       'photo_sets',
       where: 'owner_id=? AND trip_id=? AND stage=? AND is_current=1',
@@ -108,6 +110,15 @@ class _ReturnReviewStore {
         );
       }
     }
+    final context = [
+      tripRows,
+      metadata,
+      photoRows,
+      headers,
+      results,
+      bundleRows,
+      openRows,
+    ];
     return ReturnCheckReview(
       ownerId: ownerId,
       tripId: tripId,
@@ -119,15 +130,23 @@ class _ReturnReviewStore {
           : _PhotoStore._photoFromRow(photoRows.single),
       analysis: await _AnalysisStore(db)
           ._overview(txn, ownerId, tripId, ChecklistStage.returning),
-      fingerprint: jsonEncode([
-        tripRows,
-        metadata,
-        photoRows,
-        headers,
-        results,
-        bundleRows,
-        openRows,
+      fingerprint: jsonEncode([...context, openResults]),
+      contextFingerprint: jsonEncode([
+        ...context,
+        [
+          for (final row in openResults)
+            Map<String, Object?>.of(row)
+              ..remove('user_verdict')
+              ..remove('user_updated_at_utc_ms'),
+        ],
       ]),
+      openVerdictStamps: Map.unmodifiable({
+        for (final row in openResults)
+          (row['analysis_id'] as int, row['source_item_id'] as int): (
+            verdict: row['user_verdict'] as String?,
+            updatedAt: row['user_updated_at_utc_ms'] as int?,
+          ),
+      }),
       bundleAnalysis: bundle.set.isLegacy ? null : bundle,
       openAnalysis: open,
     );

@@ -3,9 +3,11 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/photos/photo_models.dart';
+import 'package:chaenggyeotshot/features/photos/photo_evidence_box.dart';
 import 'package:chaenggyeotshot/features/analysis/analysis_models.dart';
 import 'package:chaenggyeotshot/features/bundles/bundle_models.dart';
 import 'package:chaenggyeotshot/features/open_items/open_models.dart';
+import 'package:chaenggyeotshot/features/open_items/item_photo_marks.dart';
 
 void main() {
   setUpAll(sqfliteFfiInit);
@@ -140,6 +142,130 @@ void main() {
       isEmpty,
     );
   });
+
+  test('discovery keeps suggested category and photo evidence, stores confirmed category', () async {
+    const stage = ChecklistStage.departure;
+    final first = photo(stage),
+        second = photo(stage, 'b'),
+        third = photo(stage, 'c');
+    final initial = await repo.getPhotoSet('a', trip, stage);
+    final pair = await repo.publishPhotoSet(initial, '1' * 48, [
+      first,
+      second,
+    ], isCurrent: () => true);
+    final request = await repo.beginOpenAnalysis(
+      'a',
+      trip,
+      ChecklistStage.departure,
+      'with-location',
+      BundlePurpose.discovery,
+    );
+    await repo.publishOpenAnalysis(
+      request,
+      OpenAnalysisResponse(
+        purpose: BundlePurpose.discovery,
+        candidates: [
+          OpenCandidate(
+            key: 'C1',
+            name: '노트북',
+            suggestedCategory: PackingCategory.electronics,
+            observations: {
+              'P1': AnalysisFinding(
+                AnalysisVerdict.seen,
+                '형태',
+                box: PhotoEvidenceBox.fromJson([100, 200, 700, 900]),
+              ),
+              'P2': AnalysisFinding(
+                AnalysisVerdict.seen,
+                '다른 각도',
+                box: PhotoEvidenceBox.fromJson([10, 20, 70, 90]),
+              ),
+            },
+          ),
+        ],
+      ),
+      isCurrent: () => true,
+    );
+    final stored = (await repo.getOpenDiscoveryReview('a', trip))!;
+    expect(
+      stored.response.candidates.single.suggestedCategory,
+      PackingCategory.electronics,
+    );
+    expect(
+      stored.response.candidates.single.observations['P1']!.box?.toJson(),
+      [100, 200, 700, 900],
+    );
+    final selected = [
+      const OpenChoice(
+        candidateKey: 'C1',
+        name: '노트북',
+        quantityConfirmed: true,
+        category: PackingCategory.other,
+      ),
+    ];
+    final receipt = await repo.applyOpenDiscovery(
+      stored,
+      selected,
+      isCurrent: () => true,
+    );
+    final saved = (await repo.listItems('a', trip)).single;
+    expect(saved.category, PackingCategory.other);
+    expect(saved.departureChecked, isFalse);
+    expect(saved.returnChecked, isFalse);
+    final retried = await repo.applyOpenDiscovery(
+      stored,
+      selected,
+      isCurrent: () => true,
+    );
+    expect(retried.itemIds, receipt.itemIds);
+    final current = await repo.getOpenAnalysis(
+      'a',
+      trip,
+      ChecklistStage.departure,
+    );
+    expect(current.results[saved.id]?.findings.first.finding.box?.toJson(), [
+      100,
+      200,
+      700,
+      900,
+    ]);
+    List<MarkedItemPhoto> marks(OpenOverview view) => markedItemPhotos(
+      overview: view,
+      owner: 'a',
+      tripId: trip,
+      stage: stage,
+      items: [saved],
+      qualifiers: {},
+    );
+    final albums = marks(current);
+    expect(albums.map((a) => a.photo.id), [first.id, second.id]);
+    expect(albums.last.marks[saved.id]!.box!.toJson(), [10, 20, 70, 90]);
+    expect(
+      albums.first.marks[saved.id]!.color,
+      albums.last.marks[saved.id]!.color,
+    );
+    expect(saved.quantity, 1);
+    final three = await repo.publishPhotoSet(pair, '2' * 48, [
+      first,
+      second,
+      third,
+    ], isCurrent: () => true);
+    final previous = await repo.getOpenAnalysis('a', trip, stage);
+    expect(previous.results, isEmpty);
+    expect(marks(previous).map((a) => a.photo.id), [first.id, second.id]);
+    expect(marks(previous).every((a) => a.marks[saved.id]!.previous), isTrue);
+    await repo.publishPhotoSet(three, '3' * 48, [
+      third,
+      first,
+    ], isCurrent: () => true);
+    final surviving = marks(await repo.getOpenAnalysis('a', trip, stage))
+        .single;
+    expect(surviving.photo.id, first.id);
+    expect(surviving.number, 2);
+    expect(surviving.marks[saved.id]!.box!.toJson(), [100, 200, 700, 900]);
+    await repo.saveOpenProfile('a', trip, saved.id, '새 대조 이름');
+    expect(marks(await repo.getOpenAnalysis('a', trip, stage)), isEmpty);
+  });
   test('discovery applies all atomically quantity confirmation duplicate guard and idempotent receipt', () async {
     final v = await review(['노트북', '마우스']);
     await expectLater(
@@ -227,6 +353,147 @@ void main() {
       ),
     ], isCurrent: () => true);
     expect((await repo.listItems('a', trip)).length, 2);
+  });
+  test('five existing items plus two confirmed candidates preserve fields, checks and evidence', () async {
+    const stage = ChecklistStage.departure;
+    final original = await repo.addCategorizedItem(
+      'a',
+      trip,
+      '칫솔',
+      3,
+      '기존 메모',
+      PackingCategory.toiletries,
+      returnOnly: false,
+    );
+    await repo.setDepartureChecked('a', trip, original.id, true);
+    for (final name in ['치약', '수건', '물병', '우산']) {
+      await repo.addItem('a', trip, name, 1, '');
+    }
+    final before = await repo.listItems('a', trip);
+    expect(before, hasLength(5));
+    final pair = [photo(stage, 'b'), photo(stage, 'c')];
+    await repo.publishPhotoSet(
+      await repo.getPhotoSet('a', trip, stage),
+      'e' * 48,
+      pair,
+      isCurrent: () => true,
+    );
+    final request = await repo.beginOpenAnalysis(
+      'a',
+      trip,
+      stage,
+      'review-audit',
+      BundlePurpose.discovery,
+    );
+    final box = PhotoEvidenceBox.fromJson([100, 200, 600, 800]);
+    const reason = '두 번째 사진의 물품';
+    await repo.publishOpenAnalysis(
+      request,
+      OpenAnalysisResponse(
+        purpose: BundlePurpose.discovery,
+        candidates: [
+          for (final (key, name) in [
+            ('C1', '칫솔'),
+            ('C2', '충전기'),
+            ('C3', '보조배터리'),
+          ])
+            OpenCandidate(
+              key: key,
+              name: name,
+              observations: {
+                'P2': AnalysisFinding(AnalysisVerdict.seen, reason, box: box),
+              },
+            ),
+        ],
+      ),
+      isCurrent: () => true,
+    );
+    final draft = (await repo.getOpenDiscoveryReview('a', trip))!;
+    const newItem = OpenChoice(
+      candidateKey: 'C2',
+      name: '충전기',
+      quantity: 2,
+      memo: '별도 보관',
+      category: PackingCategory.electronics,
+      quantityConfirmed: true,
+    );
+    await expectLater(
+      repo.applyOpenDiscovery(draft, [
+        newItem,
+        const OpenChoice(
+          candidateKey: 'C1',
+          name: '칫솔',
+          quantityConfirmed: true,
+        ),
+      ], isCurrent: () => true),
+      throwsA(
+        isA<AnalysisFailure>().having((e) => e.code, 'code', 'DUPLICATE_ITEM'),
+      ),
+    );
+    expect(await repo.listItems('a', trip), hasLength(5));
+    final receipt = await repo.applyOpenDiscovery(draft, [
+      const OpenChoice(
+        candidateKey: 'C1',
+        name: '칫솔',
+        quantity: 4,
+        memo: '여분',
+        category: PackingCategory.toiletries,
+        quantityConfirmed: true,
+        allowDuplicate: true,
+      ),
+      newItem,
+      const OpenChoice(
+        candidateKey: 'C3',
+        name: '보조배터리',
+        selected: false,
+        quantityConfirmed: false,
+      ),
+    ], isCurrent: () => true);
+    expect(receipt.itemIds.keys, unorderedEquals(['C1', 'C2']));
+    final after = {for (final p in await repo.listItems('a', trip)) p.id: p};
+    expect(after, hasLength(7));
+    Object values(PackingItem p) => (
+      p.name,
+      p.quantity,
+      p.category,
+      p.memo,
+      p.departureChecked,
+      p.returnChecked,
+    );
+    for (final original in before) {
+      expect(values(after[original.id]!), values(original));
+    }
+    expect(values(after[receipt.itemIds['C1']]!), (
+      '칫솔',
+      4,
+      PackingCategory.toiletries,
+      '여분',
+      false,
+      false,
+    ));
+    expect(values(after[receipt.itemIds['C2']]!), (
+      '충전기',
+      2,
+      PackingCategory.electronics,
+      '별도 보관',
+      false,
+      false,
+    ));
+    expect(after.values.map((p) => p.name), isNot(contains('보조배터리')));
+    final results = (await repo.getOpenAnalysis('a', trip, stage)).results;
+    expect(results.keys, unorderedEquals(receipt.itemIds.values));
+    for (final entry in receipt.itemIds.entries) {
+      final result = results[entry.value]!;
+      expect(result.subjectKey, entry.key);
+      expect(result.original, AnalysisVerdict.seen);
+      expect(
+        result.analysisPhotos!.photos.map((p) => p.id),
+        pair.map((p) => p.id),
+      );
+      expect(result.findings.single.slot, 'P2');
+      expect(result.findings.single.finding.reason, reason);
+      expect(result.findings.single.finding.box!.toJson(), box!.toJson());
+    }
   });
   test('edited candidate duplicate names guarded in same batch', () async {
     final v = await review(['노트북', '마우스']);
@@ -437,6 +704,39 @@ void main() {
       throwsA(isA<AnalysisFailure>()),
     );
   });
+  test(
+    'evidence retains the analysis photo IDs and slots after reordering',
+    () async {
+      const stage = ChecklistStage.returning;
+      final itemId = await item('수건');
+      final first = photo(stage);
+      final second = photo(stage, 'b');
+      final initial = await repo.getPhotoSet('a', trip, stage);
+      final set = await repo.publishPhotoSet(initial, 'c' * 48, [
+        first,
+        second,
+      ], isCurrent: () => true);
+      final request = await compare('original-order', [itemId]);
+      await repo.publishPhotoSet(set, 'd' * 48, [
+        second,
+        first,
+      ], isCurrent: () => true);
+      final view = await repo.getOpenAnalysis('a', trip, stage);
+      final result = view.staleResults[itemId]!;
+      expect(view.results, isEmpty);
+      expect(view.set.photos.map((photo) => photo.id), [second.id, first.id]);
+      expect(result.analysisPhotos?.contextKey, request.set.contextKey);
+      expect(result.analysisPhotos?.photos.map((photo) => photo.id), [
+        first.id,
+        second.id,
+      ]);
+      expect(result.findings.map((row) => (row.slot, row.photoId)), [
+        ('P1', first.id),
+        ('P2', second.id),
+      ]);
+    },
+  );
+
   test('stale override and out-of-date override snapshot cannot overwrite newer modification', () async {
     final a = await item('수건');
     await photos(ChecklistStage.returning);

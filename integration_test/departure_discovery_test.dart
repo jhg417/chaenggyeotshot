@@ -22,6 +22,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../test/support/analysis_fixture.dart';
+import '../test/support/pre_importance_snapshot.dart';
 
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -169,10 +170,10 @@ void main() {
     var repo = await SqliteTripRepository.open(databasePath: file);
     db = await openDatabase(file);
     try {
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), tripDatabaseVersion);
       final after = await _rows(db);
       for (final table in before.keys) {
-        expect(after[table], before[table]);
+        expect(beforeImportanceRows(after[table]!), before[table]);
       }
       expect(after['departure_discovery_batches'], isEmpty);
       expect(after['departure_discovery_kinds'], isEmpty);
@@ -181,7 +182,10 @@ void main() {
       );
       for (final row in oldSchema) {
         expect(
-          schema.any((value) => jsonEncode(value) == jsonEncode(row)),
+          schema.any(
+            (value) =>
+                jsonEncode(beforeImportanceDdl(value)) == jsonEncode(row),
+          ),
           isTrue,
         );
       }
@@ -347,7 +351,7 @@ void main() {
         await show(find.byKey(const Key('discovery-start-departure')));
         await tester.tap(find.byKey(const Key('discovery-start-departure')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('분석 시작'));
+        await tester.tap(find.text('사진 1장 보내고 분석'));
         await until(() => gateway.calls == 1 && !analysis.busy);
         await tester.pumpAndSettle();
         if (find.byKey(const Key('discovery-apply')).evaluate().isEmpty) {
@@ -394,8 +398,8 @@ void main() {
                   .value ==
               true,
         );
-        await show(find.text('복귀').first, delta: -150);
-        await tester.tap(find.text('복귀').first);
+        await show(find.byKey(const Key('stage-return')), delta: -150);
+        await tester.tap(find.byKey(const Key('stage-return')));
         await tester.pumpAndSettle();
         await show(find.byKey(const Key('analysis-start-returning')));
         await tester.tap(find.byKey(const Key('analysis-start-returning')));

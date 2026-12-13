@@ -67,6 +67,7 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
+          resizeToAvoidBottomInset: false,
           body: RegistrationDialog(
             item: true,
             initialName: '충전기',
@@ -76,12 +77,15 @@ void main() {
         ),
       ),
     );
-    await t.tap(find.widgetWithText(FilledButton, '저장'));
+    await t.tap(find.byKey(const Key('packing-item-save')));
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    expect(find.widgetWithText(TextButton, '취소').hitTestable(), findsOneWidget);
     expect(
-      find.widgetWithText(FilledButton, '저장').hitTestable(),
+      find.byKey(const Key('packing-item-close')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('packing-item-save')).hitTestable(),
       findsOneWidget,
     );
   });
@@ -91,6 +95,7 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
+          resizeToAvoidBottomInset: false,
           body: RegistrationDialog(
             item: true,
             initialName: '충전기',
@@ -106,7 +111,7 @@ void main() {
         ),
       ),
     );
-    await t.tap(find.widgetWithText(FilledButton, '저장'));
+    await t.tap(find.byKey(const Key('packing-item-save')));
     await t.pumpAndSettle();
     expect(find.textContaining('저장 공간이 부족'), findsOneWidget);
     expect(find.text('충전기'), findsOneWidget);

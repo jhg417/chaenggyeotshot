@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:chaenggyeotshot/features/analysis/analysis_models.dart';
 import 'package:chaenggyeotshot/features/bundles/bundle_models.dart';
 import 'package:chaenggyeotshot/features/open_items/open_models.dart';
+import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -19,7 +20,11 @@ void main() {
         'key': 'C1',
         'name': '노트북',
         'observations': [
-          {'slot': 'P2', 'verdict': 'seen', 'reason': '접힌 화면과 키보드'},
+          <String, Object?>{
+            'slot': 'P2',
+            'verdict': 'seen',
+            'reason': '접힌 화면과 키보드',
+          },
         ],
       },
     ],
@@ -51,6 +56,30 @@ void main() {
     purpose,
     purpose == BundlePurpose.discovery ? [] : subjects,
   );
+  test('optional spatial and category metadata retain slot-bound findings', () {
+    final body = discovery();
+    final candidate = (body['candidates'] as List).single as Map;
+    candidate['category'] = 'electronics';
+    final observation = (candidate['observations'] as List).single as Map;
+    observation['box'] = [0, 220, 765, 1000];
+    final result = parse(body, BundlePurpose.discovery);
+    expect(result.candidates.single.observations.keys, ['P2']);
+    expect(
+      result.candidates.single.suggestedCategory,
+      PackingCategory.electronics,
+    );
+    expect(result.candidates.single.observations['P2']!.box?.toJson(), [
+      0,
+      220,
+      765,
+      1000,
+    ]);
+    expect(result.candidates.single.observations['P2']!.reason, '접힌 화면과 키보드');
+    observation['box'] = [99, 900, 80, 1001];
+    final invalid = parse(body, BundlePurpose.discovery);
+    expect(invalid.candidates.single.observations['P2']!.box, isNull);
+    expect(invalid.aggregate('C1'), AnalysisVerdict.seen);
+  });
   test('free discovery preserves sparse observations and supports empty candidate list', () {
     final result = parse(discovery(), BundlePurpose.discovery);
     expect(result.candidates.single.name, '노트북');

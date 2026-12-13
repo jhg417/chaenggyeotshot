@@ -768,8 +768,11 @@ class BundleCoordinator extends ChangeNotifier {
     final free = _openRequest;
     final activity = _activity;
     if (activity != null && notify) {
-      _notices[(activity.tripId, activity.stage)] =
-          '결과 기다리기를 중단했어요. 이미 보낸 요청은 계속 처리될 수 있어요.';
+      _notices[(activity.tripId, activity.stage)] = switch (activity.step) {
+        AnalysisStep.preparing => '사진 준비를 중단했어요.',
+        AnalysisStep.waiting => '결과 기다리기를 중단했어요. 이미 보낸 요청은 계속 처리될 수 있어요.',
+        AnalysisStep.saving => '결과 저장 대기를 중단했어요. 저장 여부는 목록에서 확인해주세요.',
+      };
     }
     _activity = null;
     final generation = ++_generation;

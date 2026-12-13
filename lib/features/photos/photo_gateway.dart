@@ -43,9 +43,9 @@ class ImagePickerPhotoGateway implements PhotoGateway, MultiPhotoGateway {
   @override
   Future<List<XFile>> pickMany(int limit) async {
     try {
-      // image_picker requires a limit >=2; the app still enforces remaining1.
+      // image_picker opens its single-image picker when only one slot remains.
       return await _picker.pickMultiImage(
-        limit: limit < 2 ? 2 : limit,
+        limit: limit,
         requestFullMetadata: false,
       );
     } on PlatformException catch (e) {

@@ -98,6 +98,190 @@ void main() {
   );
 
   testWidgets(
+    'record without saved photos or verdicts has no evidence shortcut',
+    (t) async {
+      final f = await _fixture(t);
+      await _open(t, f);
+      await _saveAndDrain(
+        t,
+        f.session,
+        find.byKey(const Key('record-confirm-save')),
+      );
+      await t.pumpAndSettle();
+      final summary = (await t.runAsync(
+        () => f.db.listInspectionRecords('alice'),
+      ))!.records.single;
+      await t.pumpWidget(
+        MaterialApp(
+          home: RecordDetailPage(
+            session: f.session,
+            recordId: summary.id,
+            evidence: f.evidence,
+          ),
+        ),
+      );
+      await _drain(t);
+      await t.pumpAndSettle();
+      expect(find.text('수건'), findsOneWidget);
+      expect(find.textContaining('유효 사진 판정'), findsNothing);
+      expect(find.byKey(const Key('record-evidence-shortcut')), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
+      expect(
+        (await t.runAsync(() => f.db.listItems('alice', f.trip.id)))!
+            .single
+            .departureChecked,
+        isFalse,
+      );
+      expect(
+        (await t.runAsync(() => f.db.listInspectionRecords('alice')))!
+            .records
+            .length,
+        1,
+      );
+    },
+  );
+
+  testWidgets('duplicate frozen names keep stable references when filtering', (
+    t,
+  ) async {
+    final f = await _fixture(t);
+    await t.runAsync(() async {
+      await f.db.updateItem('alice', f.trip.id, f.item.id, '수건', 1, '욕실 선반');
+      await f.db.setDepartureChecked('alice', f.trip.id, f.item.id, true);
+      await f.db.addItem('alice', f.trip.id, '수건', 1, '가방 안');
+    });
+    await _open(t, f);
+    expect(find.text('수건 · 가방 안'), findsOneWidget);
+    await _saveAndDrain(
+      t,
+      f.session,
+      find.byKey(const Key('record-confirm-save')),
+    );
+    final summary = (await t.runAsync(
+      () => f.db.listInspectionRecords('alice'),
+    ))!.records.single;
+    await t.pumpWidget(
+      MaterialApp(
+        home: RecordDetailPage(
+          session: f.session,
+          recordId: summary.id,
+          evidence: f.evidence,
+        ),
+      ),
+    );
+    await _drain(t);
+    await t.pumpAndSettle();
+    expect(find.text('수건 · 항목 1'), findsOneWidget);
+    expect(find.text('수건 · 항목 2'), findsOneWidget);
+    await t.tap(find.byKey(const Key('record-filter-incomplete')));
+    await t.pumpAndSettle();
+    expect(find.text('수건 · 항목 1'), findsNothing);
+    expect(find.text('수건 · 항목 2'), findsOneWidget);
+    await t.tap(find.byKey(const Key('record-filter-all')));
+    await t.pumpAndSettle();
+    expect(find.text('수건 · 항목 1'), findsOneWidget);
+    expect(find.text('수건 · 항목 2'), findsOneWidget);
+    expect(find.byType(Checkbox), findsNothing);
+  });
+
+  testWidgets(
+    'legacy unavailable photo notice is visible before opening evidence',
+    (t) async {
+      final f = await _fixture(t, photo: true);
+      final saved = (await t.runAsync(() async {
+        final draft = await f.db.prepareRecordEvidence(
+          'alice',
+          f.trip.id,
+          ChecklistStage.departure,
+        );
+        return f.db.saveInspectionRecordEvidence(
+          draft,
+          'unavailable-legacy',
+          photoStatus: RecordPhotoStatus.omittedUnavailable,
+          isCurrent: () => true,
+        );
+      }))!;
+      await t.pumpWidget(
+        MaterialApp(
+          home: RecordDetailPage(
+            session: f.session,
+            recordId: saved.summary.id,
+            evidence: f.evidence,
+          ),
+        ),
+      );
+      await _drain(t);
+      await t.pumpAndSettle();
+      expect(find.text('기록 사진 제외 · 보관 불가'), findsOneWidget);
+      expect(find.text('사진 판정: 확인됨'), findsNothing);
+      await t.tap(find.byKey(const Key('record-evidence-shortcut')));
+      await t.pumpAndSettle();
+      expect(
+        find.text(recordPhotoLabel(RecordPhotoStatus.omittedUnavailable)),
+        findsOneWidget,
+      );
+      expect(find.text('확인됨'), findsOneWidget);
+    },
+  );
+
+  for (final entry in {
+    AnalysisRunState.cancelled: '취소',
+    AnalysisRunState.interrupted: '중단',
+    AnalysisRunState.discarded: '입력 변경으로 폐기',
+    AnalysisRunState.failed: '실패',
+  }.entries) {
+    testWidgets(
+      'collapsed record preserves ${entry.key.name} request state and prior verdict',
+      (t) async {
+        final f = await _fixture(t, photo: true);
+        final saved = (await t.runAsync(() async {
+          await f.db.beginAnalysis(
+            'alice',
+            f.trip.id,
+            ChecklistStage.departure,
+            'later',
+          );
+          await f.db.finishAnalysis(
+            'alice',
+            'later',
+            entry.key,
+            failureCode: 'CANCELLED',
+          );
+          final draft = await f.db.prepareRecordEvidence(
+            'alice',
+            f.trip.id,
+            ChecklistStage.departure,
+          );
+          return f.db.saveInspectionRecordEvidence(
+            draft,
+            'state-${entry.key.name}',
+            photoStatus: RecordPhotoStatus.omittedUnavailable,
+            isCurrent: () => true,
+          );
+        }))!;
+        await t.pumpWidget(
+          MaterialApp(
+            home: RecordDetailPage(
+              session: f.session,
+              recordId: saved.summary.id,
+              evidence: f.evidence,
+            ),
+          ),
+        );
+        await _drain(t);
+        await t.pumpAndSettle();
+        expect(find.text('저장 당시 대조 상태: ${entry.value}'), findsOneWidget);
+        expect(find.text('저장 당시 분석 실패 · 직접 체크 기록은 유지돼요.'), findsNothing);
+        expect(
+          saved.evidence!.results[f.item.id]!.original,
+          AnalysisVerdict.seen,
+        );
+        expect(saved.items.single.departureChecked, isFalse);
+      },
+    );
+  }
+
+  testWidgets(
     'stored effective verdict stays separate from original and is read only',
     (t) async {
       await t.pumpWidget(
@@ -131,6 +315,9 @@ void main() {
       await t.tap(find.text('판정 상세'));
       await t.pumpAndSettle();
       expect(find.text('원래 AI: 확인됨'), findsOneWidget);
+      expect(find.textContaining('stored-model'), findsNothing);
+      await t.tap(find.text('분석 정보'));
+      await t.pumpAndSettle();
       expect(find.textContaining('stored-model'), findsOneWidget);
       expect(find.textContaining('당시 종류'), findsOneWidget);
       expect(find.byType(Checkbox), findsNothing);
@@ -189,11 +376,11 @@ void main() {
         isEmpty,
       );
       expect(find.textContaining('최신 요약을 확인'), findsOneWidget);
-      expect(find.text('대상 1항목 · 완료 1 · 미완료 0'), findsOneWidget);
+      expect(find.text('완료 1개 · 미완료 0개'), findsOneWidget);
       await _saveAndDrain(
         t,
         f.session,
-        find.widgetWithText(FilledButton, '기록 저장'),
+        find.byKey(const Key('record-confirm-save')),
       );
       await t.pumpAndSettle();
       expect(
@@ -235,6 +422,36 @@ void main() {
         AnalysisVerdict.seen,
       );
       expect(saved.items.single.departureChecked, isFalse);
+      await t.runAsync(
+        () =>
+            f.db.updateItem('alice', f.trip.id, f.item.id, '현재 이름', 5, '현재 메모'),
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: RecordDetailPage(
+            session: f.session,
+            recordId: saved.summary.id,
+            evidence: f.evidence,
+          ),
+        ),
+      );
+      await _drain(t);
+      await t.pumpAndSettle();
+      expect(find.text('수건'), findsOneWidget);
+      expect(find.text('현재 이름'), findsNothing);
+      expect(find.text('기록 사진 제외 · 사용자 선택'), findsOneWidget);
+      expect(find.text('사진 판정: 확인됨'), findsNothing);
+      await t.ensureVisible(find.byKey(const Key('record-evidence-shortcut')));
+      await t.tap(find.byKey(const Key('record-evidence-shortcut')));
+      await t.pumpAndSettle();
+      expect(find.text('수건 · 1개'), findsOneWidget);
+      expect(find.text('확인됨'), findsOneWidget);
+      await t.ensureVisible(find.text('수건 · 1개'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('수건 · 1개'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('합성 근거'), findsOneWidget);
+      expect(find.byType(Checkbox), findsNothing);
     },
   );
   testWidgets(
@@ -261,7 +478,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('기존 체크 기록 · 사진/AI 미포함'), findsOneWidget);
       expect(find.text('수건'), findsOneWidget);
-      expect(find.text('직접 체크: 미완료'), findsOneWidget);
+      expect(find.byIcon(Icons.radio_button_unchecked), findsOneWidget);
       await t.tap(find.byKey(const Key('record-detail-menu')));
       await t.pumpAndSettle();
       await t.tap(find.text('기록 삭제'));
@@ -299,14 +516,19 @@ void main() {
     final f = await _fixture(t);
     await _open(t, f, manual: true);
     expect(t.takeException(), isNull);
+    await t.ensureVisible(find.byKey(const Key('record-confirm-save')));
+    await t.pumpAndSettle();
     expect(
       find.byKey(const Key('record-confirm-save')).hitTestable(),
       findsOneWidget,
     );
-    expect(find.widgetWithText(TextButton, '취소').hitTestable(), findsOneWidget);
-    await t.tap(find.widgetWithText(TextButton, '취소'));
+    expect(
+      find.widgetWithText(FilledButton, '취소').hitTestable(),
+      findsOneWidget,
+    );
+    await t.tap(find.widgetWithText(FilledButton, '취소'));
     await t.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(SaveRecordPage), findsNothing);
   });
 }
 
@@ -428,11 +650,12 @@ Future<void> _open(WidgetTester t, _Fixture f, {bool manual = false}) async {
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) => SaveRecordDialog(
-                detail: f.detail,
-                evidence: manual ? null : f.evidence,
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => SaveRecordPage(
+                  detail: f.detail,
+                  evidence: manual ? null : f.evidence,
+                ),
               ),
             ),
             child: const Text('열기'),

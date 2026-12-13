@@ -90,7 +90,7 @@ void main() {
       await db.close();
       var repo = await SqliteTripRepository.open(databasePath: dbFile);
       db = await openDatabase(dbFile);
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), tripDatabaseVersion);
       expect(await originalValues(db), before);
       await repo.setAnalysisKind('alice', 41, 81, AnalysisKind.toothbrush);
       await repo.setAnalysisKind('alice', 41, 82, AnalysisKind.toothbrush);

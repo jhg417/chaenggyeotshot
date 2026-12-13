@@ -551,7 +551,7 @@ void main() {
       await tester.tap(find.byKey(const Key('discovery-start-departure')));
       await tester.pumpAndSettle();
       expect(find.text('외부 사진 전송'), findsOneWidget);
-      expect(find.textContaining('후보6종 정보를 Google'), findsOneWidget);
+      expect(find.textContaining('준비물 후보 정보를 Google'), findsOneWidget);
       expect(analysis.starts, 0);
       await tester.tap(find.text('취소'));
       await tester.pumpAndSettle();
@@ -559,7 +559,7 @@ void main() {
       expect(analysis.transmissionAcknowledged, isFalse);
       await tester.tap(find.byKey(const Key('discovery-start-departure')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('분석 시작'));
+      await tester.tap(find.text('사진 1장 보내고 분석'));
       await tester.pumpAndSettle();
       expect(analysis.starts, 1);
       expect(analysis.transmissionAcknowledged, isTrue);

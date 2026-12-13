@@ -6,8 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// Keep assertions outside [action]; it should only return operation results.
 Future<T?> pumpStorageOperation<T>(
   WidgetTester tester,
-  Future<T> Function() action,
-) async {
+  Future<T> Function() action, {
+  int maxFrames = 300,
+}) async {
   T? value;
   Object? failure;
   StackTrace? stack;
@@ -25,7 +26,7 @@ Future<T?> pumpStorageOperation<T>(
       },
     ),
   );
-  for (var frame = 0; frame < 300 && !done; frame++) {
+  for (var frame = 0; frame < maxFrames && !done; frame++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 5)),
     );

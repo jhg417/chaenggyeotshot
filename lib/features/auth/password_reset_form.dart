@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'auth_layout.dart';
+
 class PasswordResetForm extends StatelessWidget {
   const PasswordResetForm({
     super.key,
@@ -28,27 +30,19 @@ class PasswordResetForm extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(
-          Icons.luggage_outlined,
-          size: 64,
-          color: Theme.of(context).colorScheme.primary,
+        const AuthHeading(
+          '비밀번호 재설정',
+          '가입할 때 사용한 이메일을 입력해 주세요. 메일의 링크에서 새 비밀번호를 설정할 수 있어요.',
         ),
-        const SizedBox(height: 12),
-        Text(
-          '챙겼샷',
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.headlineLarge,
-        ),
-        const SizedBox(height: 32),
-        Text('비밀번호 재설정', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
-        const Text('가입할 때 사용한 이메일을 입력해주세요. 메일의 링크에서 새 비밀번호를 설정할 수 있어요.'),
         const SizedBox(height: 20),
         TextFormField(
           key: const Key('reset-email'),
           controller: email,
           enabled: !busy,
-          decoration: const InputDecoration(labelText: '이메일'),
+          decoration: const InputDecoration(
+            labelText: '이메일',
+            prefixIcon: Icon(Icons.mail_outline_rounded, size: 21),
+          ),
           keyboardType: TextInputType.emailAddress,
           autofillHints: const [AutofillHints.email],
           textInputAction: TextInputAction.done,

@@ -7,13 +7,24 @@ import '../analysis/analysis_models.dart';
 import '../analysis/analysis_activity.dart';
 import '../analysis/analysis_activity_widgets.dart';
 import '../analysis/discovery_models.dart';
+import '../open_items/open_preparation_layout.dart';
 import '../photos/photo_models.dart';
 import '../photos/photo_widgets.dart';
+import '../photos/stage_photo_viewer.dart';
 import '../storage/storage_failure.dart';
+import '../trips/confirmation_dialog.dart';
+import '../trips/journey_style.dart';
+import '../trips/return_flow_widgets.dart';
+import '../trips/trip_create_form_widgets.dart';
 import '../trips/trip_models.dart';
 import '../trips/trip_repository.dart';
 import 'bundle_coordinator.dart';
 import 'bundle_models.dart';
+import 'photo_management_sheet.dart';
+
+export '../photos/stage_photo_viewer.dart' show showStagePhotoZoom;
+
+part 'bundle_editor_gallery.dart';
 
 String _time(int value) => DateTime.fromMillisecondsSinceEpoch(
   value,
@@ -21,6 +32,14 @@ String _time(int value) => DateTime.fromMillisecondsSinceEpoch(
 ).toLocal().toString().split('.').first;
 String _stage(ChecklistStage stage) =>
     stage == ChecklistStage.departure ? '출발' : '복귀';
+
+({int width, int height}) _decodeSize(PhotoImageInfo info, int side) {
+  final scale = math.min(1.0, side / math.max(info.width, info.height));
+  return (
+    width: math.max(1, (info.width * scale).floor()),
+    height: math.max(1, (info.height * scale).floor()),
+  );
+}
 
 Future<void> resumeBundleStorageForRetry(BundleCoordinator coordinator) async {
   final repository = coordinator.repository;
@@ -40,67 +59,6 @@ Future<void> resumeBundleStorageForRetry(BundleCoordinator coordinator) async {
   if (!coordinator.current(generation)) {
     throw const AnalysisFailure('SESSION_CHANGED');
   }
-}
-
-Future<void> _zoom(
-  BuildContext context,
-  BundleCoordinator coordinator,
-  StagePhoto photo,
-  int number,
-) {
-  int readVersion = 0;
-  return showDialog<void>(
-    context: context,
-    useRootNavigator: false,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setState) => Dialog.fullscreen(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                '${_stage(photo.stage)} 사진 $number 확대',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-            Flexible(
-              child: InteractiveViewer(
-                minScale: 0.5,
-                maxScale: 4,
-                child: Image.file(
-                  key: ValueKey(readVersion),
-                  coordinator.photos.files.objectFile(photo.id),
-                  cacheWidth: math.min(2048, photo.info.width),
-                  semanticLabel: '사진 $number 확대',
-                  errorBuilder: (_, error, _) => SingleChildScrollView(
-                    child: PhotoReadFailure(
-                      number: number,
-                      error: error,
-                      onRetry: () async {
-                        await ResizeImage.resizeIfNeeded(
-                          math.min(2048, photo.info.width),
-                          null,
-                          FileImage(
-                            coordinator.photos.files.objectFile(photo.id),
-                          ),
-                        ).evict();
-                        if (context.mounted) setState(() => ++readVersion);
-                      },
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('닫기'),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }
 
 Widget _thumbnail(
@@ -153,9 +111,10 @@ class _BundleThumbnailState extends State<_BundleThumbnail> {
   }
 
   Future<void> _retry() async {
+    final decode = _decodeSize(widget.photo.info, widget.fullSize ? 2048 : 512);
     await ResizeImage.resizeIfNeeded(
-      math.min(512, widget.photo.info.width),
-      null,
+      decode.width,
+      decode.height,
       FileImage(widget.coordinator.photos.files.objectFile(widget.photo.id)),
     ).evict();
     if (!mounted) return;
@@ -173,6 +132,7 @@ class _BundleThumbnailState extends State<_BundleThumbnail> {
       final p = widget.photo;
       final number = widget.number;
       final fullSize = widget.fullSize;
+      final decode = _decodeSize(p.info, fullSize ? 2048 : 512);
       if (snapshot.hasError) {
         return SizedBox(
           width: fullSize ? null : 112,
@@ -194,7 +154,8 @@ class _BundleThumbnailState extends State<_BundleThumbnail> {
       }
       final image = Image.file(
         coordinator.photos.files.objectFile(p.id),
-        cacheWidth: math.min(fullSize ? 2048 : 512, p.info.width),
+        cacheWidth: decode.width,
+        cacheHeight: decode.height,
         fit: BoxFit.contain,
         excludeFromSemantics: true,
         errorBuilder: (_, _, _) => IconButton(
@@ -202,6 +163,11 @@ class _BundleThumbnailState extends State<_BundleThumbnail> {
           onPressed: _retry,
           icon: const Icon(Icons.broken_image_outlined),
         ),
+      );
+      final preview = PhotoScanOverlay(
+        active:
+            widget.scanning && snapshot.connectionState == ConnectionState.done,
+        image: image,
       );
       return SizedBox(
         width: fullSize ? null : 112,
@@ -215,31 +181,31 @@ class _BundleThumbnailState extends State<_BundleThumbnail> {
                   : '읽는 중',
               button: true,
               child: InkWell(
-                onTap: () => _zoom(context, coordinator, p, number),
-                child: PhotoScanOverlay(
-                  active: widget.scanning,
-                  child: fullSize
-                      ? LayoutBuilder(
-                          builder: (context, constraints) => SizedBox(
-                            height: math.min(
-                              constraints.maxWidth *
-                                  p.info.height /
-                                  p.info.width,
-                              math.min(
-                                320,
-                                MediaQuery.sizeOf(context).height * .45,
-                              ),
-                            ),
-                            child: Center(
-                              child: AspectRatio(
-                                aspectRatio: p.info.width / p.info.height,
-                                child: image,
-                              ),
+                onTap: () => showStagePhotoZoom(
+                  context,
+                  coordinator.photos.files,
+                  p,
+                  number,
+                ),
+                child: fullSize
+                    ? LayoutBuilder(
+                        builder: (context, constraints) => SizedBox(
+                          height: math.min(
+                            constraints.maxWidth * p.info.height / p.info.width,
+                            math.min(
+                              320,
+                              MediaQuery.sizeOf(context).height * .45,
                             ),
                           ),
-                        )
-                      : SizedBox(height: 88, child: image),
-                ),
+                          child: Center(
+                            child: AspectRatio(
+                              aspectRatio: p.info.width / p.info.height,
+                              child: preview,
+                            ),
+                          ),
+                        ),
+                      )
+                    : SizedBox(height: 88, child: preview),
               ),
             ),
             if (widget.showDetails)
@@ -263,67 +229,53 @@ class _BundleThumbnailState extends State<_BundleThumbnail> {
   );
 }
 
-Future<void> showBundleEditor(
+Future<bool> showBundleEditor(
   BuildContext context,
   BundleCoordinator coordinator,
   int trip,
   ChecklistStage stage, {
   PendingPhotoSetRequest? recovered,
+  bool allowAnalysis = false,
+  String tripName = '',
+  ValueChanged<bool>? onGuidePushing,
+  bool Function()? isCurrent,
+  Future<bool> Function()? presentInline,
 }) async {
+  final navigator = Navigator.of(context);
+  final themes = InheritedTheme.capture(from: context, to: navigator.context);
   String? editingKey;
   try {
     await coordinator.edit(trip, stage, recovered: recovered);
     editingKey = coordinator.draft?.editKey;
-    if (!context.mounted) {
-      await coordinator.cancelEdit();
-      return;
+    if (!context.mounted || isCurrent?.call() == false || editingKey == null) {
+      return false;
     }
-    final proceed = await showDialog<bool>(
-      context: context,
-      useRootNavigator: false,
-      builder: (context) => AlertDialog(
-        icon: const Icon(Icons.add_photo_alternate_outlined),
-        title: const Text('사진 추가 안내'),
-        scrollable: true,
-        content: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('물품을 겹치지 않게 밝은 곳에 놓아주세요.'),
-            const SizedBox(height: 12),
-            const Text('여권·객실 번호·얼굴 등 개인정보는 사진에서 제외해주세요.'),
-            const SizedBox(height: 16),
-            Text(
-              '사진은 ‘사진 묶음 사용’을 눌러야 저장돼요. 직접 완료 체크는 별도로 해주세요.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            key: const Key('bundle-guide-cancel'),
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            key: const Key('bundle-guide-continue'),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('확인하고 계속'),
-          ),
-        ],
-      ),
-    );
+    final proceed = coordinator.draft?.expected.photos.isNotEmpty == true
+        ? true
+        : stage == ChecklistStage.returning
+        ? await _showReturnCaptureGuide(context, tripName, onGuidePushing)
+        : await _showPhotoCaptureGuide(context, navigator, themes);
     if (proceed != true ||
         !context.mounted ||
+        isCurrent?.call() == false ||
         coordinator.draft?.editKey != editingKey) {
-      return;
+      return false;
     }
-    await showDialog<void>(
-      context: context,
-      useRootNavigator: false,
-      barrierDismissible: false,
-      builder: (_) => BundleEditorDialog(coordinator: coordinator),
+    if (presentInline != null) return await presentInline();
+    final route = PhotoManagementSheetRoute(
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      capturedThemes: themes,
+      backgroundColor: journeySheetColors(Theme.of(context).colorScheme)
+          .surface,
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      builder: (_) => BundleEditorDialog(
+        coordinator: coordinator,
+        allowAnalysis: allowAnalysis,
+      ),
     );
+    final analyze = await navigator.push(route);
+    await route.completed;
+    return analyze == true;
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -343,6 +295,107 @@ Future<void> showBundleEditor(
       await coordinator.cancelEdit();
     }
   }
+  return false;
+}
+
+const _captureLight = '물품을 겹치지 않게 밝은 곳에 놓아주세요.';
+const _capturePrivacy = '여권·카드·얼굴 등 개인정보는 사진에서 제외해주세요.';
+const _captureDirect = '수량과 실제로 챙긴 상태는 직접 확인해주세요.';
+
+Future<bool?> _showReturnCaptureGuide(
+  BuildContext context,
+  String tripName,
+  ValueChanged<bool>? onPushing,
+) => pushOpenPreparation<bool>(
+  context,
+  Builder(
+    builder: (context) => OpenPreparationLayout(
+      title: '복귀 사진 준비',
+      tripName: tripName,
+      stage: ChecklistStage.returning,
+      onBack: () => Navigator.pop(context, false),
+      scrollKey: const Key('return-capture-scroll'),
+      body: const Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ReturnFlowHeading('돌아가기 전, 한 번 더.', '사진을 찍기 전에 확인해 주세요.'),
+          SizedBox(height: 22),
+          ReturnGuideRouteGraphic(),
+          SizedBox(height: 28),
+          ReturnFlowNote(
+            icon: Icons.wb_sunny_outlined,
+            title: '물건이 잘 보이도록',
+            description: _captureLight,
+            emphasized: true,
+          ),
+          SizedBox(height: 24),
+          ReturnFlowNote(
+            icon: Icons.privacy_tip_outlined,
+            title: '개인정보 보호',
+            description: _capturePrivacy,
+            emphasized: true,
+          ),
+          SizedBox(height: 24),
+          ReturnFlowNote(
+            icon: Icons.checklist_outlined,
+            title: '실제 수납 확인',
+            description: _captureDirect,
+            emphasized: true,
+          ),
+        ],
+      ),
+      actions: ReturnFlowActions(
+        cancelKey: const Key('bundle-guide-cancel'),
+        primaryKey: const Key('bundle-guide-continue'),
+        primaryLabel: '확인하고 계속',
+        onCancel: () => Navigator.pop(context, false),
+        onContinue: () => Navigator.pop(context, true),
+      ),
+    ),
+  ),
+  onPushing: onPushing,
+);
+
+Future<bool?> _showPhotoCaptureGuide(
+  BuildContext context,
+  NavigatorState navigator,
+  CapturedThemes themes,
+) async {
+  final route = DialogRoute<bool>(
+    context: context,
+    themes: themes,
+    builder: (context) => AlertDialog(
+      icon: const Icon(Icons.add_photo_alternate_outlined),
+      title: const Text('사진 찍기 전에'),
+      scrollable: true,
+      content: const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_captureLight),
+          SizedBox(height: 12),
+          Text(_capturePrivacy),
+          SizedBox(height: 16),
+          Text(_captureDirect),
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const Key('bundle-guide-cancel'),
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('취소'),
+        ),
+        FilledButton(
+          key: const Key('bundle-guide-continue'),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('확인하고 계속'),
+        ),
+      ],
+    ),
+  );
+  final proceed = await navigator.push(route);
+  await route.completed;
+  return proceed;
 }
 
 class BundlePhotoSection extends StatelessWidget {
@@ -352,11 +405,17 @@ class BundlePhotoSection extends StatelessWidget {
     required this.tripId,
     required this.stage,
     required this.enabled,
+    this.tripName = '',
+    this.onGuidePushing,
+    this.showGallery = true,
   });
   final BundleCoordinator coordinator;
   final int tripId;
   final ChecklistStage stage;
   final bool enabled;
+  final String tripName;
+  final ValueChanged<bool>? onGuidePushing;
+  final bool showGallery;
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: coordinator,
@@ -372,33 +431,40 @@ class BundlePhotoSection extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            children: [
-              Text(
-                '${_stage(stage)} 사진 ${set?.photos.length ?? 0}/3',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              OutlinedButton.icon(
-                key: const Key('bundle-edit'),
-                onPressed:
-                    enabled &&
-                        coordinator.photos.ready &&
-                        !coordinator.busy &&
-                        !coordinator.photos.external
-                    ? () =>
-                          showBundleEditor(context, coordinator, tripId, stage)
-                    : null,
-                icon: const Icon(Icons.photo_library_outlined),
-                label: const Text('사진 관리'),
-              ),
-            ],
-          ),
+          if (showGallery)
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              children: [
+                Text(
+                  '${_stage(stage)} 사진 ${set?.photos.length ?? 0}/3',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                OutlinedButton.icon(
+                  key: const Key('bundle-edit'),
+                  onPressed:
+                      enabled &&
+                          coordinator.photos.ready &&
+                          !coordinator.busy &&
+                          !coordinator.photos.external
+                      ? () => showBundleEditor(
+                          context,
+                          coordinator,
+                          tripId,
+                          stage,
+                          tripName: tripName,
+                          onGuidePushing: onGuidePushing,
+                        )
+                      : null,
+                  icon: const Icon(Icons.photo_library_outlined),
+                  label: const Text('사진 관리'),
+                ),
+              ],
+            ),
           if (coordinator.error != null && set == null)
             const Text('사진 정보를 불러오지 못했어요. 다시 확인해주세요.'),
-          if (set != null && set.photos.isNotEmpty)
+          if (showGallery && set != null && set.photos.isNotEmpty)
             _BundleGallery(
               key: ValueKey((tripId, stage)),
               coordinator: coordinator,
@@ -407,7 +473,7 @@ class BundlePhotoSection extends StatelessWidget {
                   activity?.step == AnalysisStep.waiting &&
                   activity!.matchesPhotos(set.photos.map((p) => p.id)),
             )
-          else
+          else if (showGallery)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
               child: Text('사진을 추가하거나 직접 점검을 시작하세요.'),
@@ -468,66 +534,72 @@ class _BundleGalleryState extends State<_BundleGallery> {
           scanning: widget.scanning,
         ),
         const SizedBox(height: 8),
-        Text(
-          '미리보기 ${index + 1}/${widget.photos.length}',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = 0; i < widget.photos.length; i++)
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: i < widget.photos.length - 1 ? 8 : 0,
-                  ),
-                  child: Semantics(
-                    selected: i == index,
-                    button: true,
-                    label: '사진 ${i + 1} 미리보기 선택',
-                    child: InkWell(
-                      key: Key('photo-choice-${i + 1}'),
-                      onTap: () =>
-                          setState(() => _selectedId = widget.photos[i].id),
-                      child: Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: i == index
-                              ? Theme.of(context).colorScheme.primaryContainer
-                              : Theme.of(context).colorScheme.surface,
-                          border: Border.all(
+        if (widget.photos.length > 1)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < widget.photos.length; i++)
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: i < widget.photos.length - 1 ? 8 : 0,
+                    ),
+                    child: Semantics(
+                      selected: i == index,
+                      button: true,
+                      label: '사진 ${i + 1} 미리보기 선택',
+                      child: InkWell(
+                        key: Key('photo-choice-${i + 1}'),
+                        onTap: () {
+                          setState(() => _selectedId = widget.photos[i].id);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
                             color: i == index
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(context).colorScheme.outlineVariant,
-                          ),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Column(
-                          children: [
-                            SizedBox(
-                              height: 48,
-                              child: Image.file(
-                                widget.coordinator.photos.files.objectFile(
-                                  widget.photos[i].id,
-                                ),
-                                cacheWidth: 256,
-                                fit: BoxFit.contain,
-                                excludeFromSemantics: true,
-                                errorBuilder: (_, _, _) =>
-                                    const Icon(Icons.broken_image_outlined),
-                              ),
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : Theme.of(context).colorScheme.surface,
+                            border: Border.all(
+                              color: i == index
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Theme.of(context)
+                                        .colorScheme
+                                        .outlineVariant,
                             ),
-                            Text('사진 ${i + 1}', textAlign: TextAlign.center),
-                          ],
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Column(
+                            children: [
+                              SizedBox(
+                                height: 48,
+                                child: Image.file(
+                                  widget.coordinator.photos.files.objectFile(
+                                    widget.photos[i].id,
+                                  ),
+                                  cacheWidth: _decodeSize(
+                                    widget.photos[i].info,
+                                    256,
+                                  ).width,
+                                  cacheHeight: _decodeSize(
+                                    widget.photos[i].info,
+                                    256,
+                                  ).height,
+                                  fit: BoxFit.contain,
+                                  excludeFromSemantics: true,
+                                  errorBuilder: (_, _, _) =>
+                                      const Icon(Icons.broken_image_outlined),
+                                ),
+                              ),
+                              Text('사진 ${i + 1}', textAlign: TextAlign.center),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
-        ),
+            ],
+          ),
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
           title: const Text('사진 정보'),
@@ -546,197 +618,439 @@ class _BundleGalleryState extends State<_BundleGallery> {
   }
 }
 
-class BundleEditorDialog extends StatelessWidget {
-  const BundleEditorDialog({super.key, required this.coordinator});
+class BundleEditorDialog extends StatefulWidget {
+  const BundleEditorDialog({
+    super.key,
+    required this.coordinator,
+    this.allowAnalysis = false,
+    this.onFinished,
+    this.onPreviewChanged,
+  });
   final BundleCoordinator coordinator;
-  Future<void> _save(BuildContext context) async {
-    if (coordinator.draft!.photos.isEmpty) {
-      final accepted = await showDialog<bool>(
-        context: context,
-        useRootNavigator: false,
-        builder: (context) => AlertDialog(
-          title: const Text('모든 사진 제거'),
-          scrollable: true,
-          content: const Text('이 단계의 현재 사진을 모두 제거할까요? 직접 체크와 기존 기록은 유지돼요.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('취소'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('모두 제거'),
-            ),
-          ],
-        ),
-      );
-      if (accepted != true) return;
+  final bool allowAnalysis;
+  final ValueChanged<bool>? onFinished;
+  final ValueChanged<bool>? onPreviewChanged;
+  @override
+  State<BundleEditorDialog> createState() => _BundleEditorDialogState();
+}
+
+class _BundleEditorDialogState extends State<BundleEditorDialog> {
+  BundleCoordinator get coordinator => widget.coordinator;
+  final _feedback = GlobalKey();
+  PendingPhotoSetRequest? _committingDraft;
+  int? _committingGeneration;
+  bool _saving = false;
+  String? _saveError;
+
+  bool get _canEdit =>
+      !_saving && !coordinator.busy && !coordinator.photos.external;
+
+  void _finish(BuildContext context, bool analyze) {
+    if (widget.onFinished case final finish?) {
+      finish(analyze);
+    } else {
+      Navigator.pop(context, analyze);
     }
-    try {
-      await resumeBundleStorageForRetry(coordinator);
-      await coordinator.confirm();
-      if (context.mounted && coordinator.draft == null) Navigator.pop(context);
-    } catch (_) {}
   }
 
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: coordinator,
-    builder: (context, _) {
-      final draft = coordinator.draft;
-      if (draft == null) return const SizedBox.shrink();
-      final enabled = !coordinator.busy && !coordinator.photos.external;
-      return PopScope(
-        canPop: enabled,
-        child: Dialog(
-          insetPadding: const EdgeInsets.all(12),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 720),
+  Future<void> _showErrorsAfter(Future<void> operation) async {
+    if (_saveError != null && mounted) setState(() => _saveError = null);
+    await operation;
+    if (coordinator.error != null || coordinator.inputErrors.isNotEmpty) {
+      _revealFeedback();
+    }
+  }
+
+  void _revealFeedback() {
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_feedback.currentContext case final target?) {
+        Scrollable.ensureVisible(target);
+      }
+    });
+  }
+
+  Future<void> _save(BuildContext context, {bool analyze = false}) async {
+    final draft = coordinator.draft;
+    final editorRoute = ModalRoute.of(context);
+    final generation = coordinator.contextGeneration;
+    bool editorIsCurrent() =>
+        context.mounted &&
+        editorRoute?.isCurrent == true &&
+        coordinator.current(generation);
+
+    if (draft == null || !_canEdit || !editorIsCurrent()) return;
+    if (draft.photos.isEmpty) {
+      if (draft.expected.photos.isEmpty) return;
+      final navigator = Navigator.of(context);
+      final confirmation = DialogRoute<bool>(
+        context: context,
+        themes: InheritedTheme.capture(from: context, to: navigator.context),
+        builder: (context) => DeletePrompt(
+          title: '모든 사진 제거',
+          message: '이 단계의 현재 사진과 사진 판정이 제거돼요. 직접 체크와 기존 기록은 유지돼요. 모두 제거할까요?',
+          confirmLabel: '모두 제거',
+          onCancel: () => Navigator.pop(context, false),
+          onConfirm: () => Navigator.pop(context, true),
+        ),
+      );
+      final accepted = await navigator.push(confirmation);
+      await confirmation.completed;
+      if (accepted != true ||
+          !_canEdit ||
+          !editorIsCurrent() ||
+          coordinator.draft?.editKey != draft.editKey) {
+        return;
+      }
+    }
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    var closing = false;
+    try {
+      await resumeBundleStorageForRetry(coordinator);
+      if (!editorIsCurrent() || coordinator.draft?.editKey != draft.editKey) {
+        return;
+      }
+      _committingDraft = draft;
+      _committingGeneration = generation;
+      await coordinator.confirm();
+      if (context.mounted && editorIsCurrent() && coordinator.draft == null) {
+        closing = true;
+        _finish(context, analyze);
+      }
+    } catch (failure) {
+      if (mounted &&
+          coordinator.current(generation) &&
+          coordinator.error == null) {
+        _saveError = StorageFailure.classify(failure, write: true).message;
+      }
+      _revealFeedback();
+    } finally {
+      if (mounted && !closing) {
+        setState(() {
+          _saving = false;
+          _committingDraft = null;
+          _committingGeneration = null;
+        });
+      }
+    }
+  }
+
+  Widget _photoActions(
+    BuildContext context,
+    PendingPhotoSetRequest draft,
+    bool enabled,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final canAdd = enabled && draft.photos.length < _editorPhotoLimit;
+    Widget button(PhotoSource source, String label, IconData icon) =>
+        OutlinedButton.icon(
+          key: Key(
+            source == PhotoSource.camera ? 'bundle-camera' : 'bundle-gallery',
+          ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            foregroundColor: colors.onSurface,
+            side: BorderSide(color: colors.outlineVariant),
+            backgroundColor: colors.surfaceContainer,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          ),
+          onPressed: canAdd
+              ? () => _showErrorsAfter(coordinator.pick(source))
+              : null,
+          icon: Icon(icon, size: 18),
+          label: Text(label),
+        );
+
+    final capture = button(PhotoSource.camera, '촬영', Icons.camera_alt_outlined);
+    final select = button(
+      PhotoSource.gallery,
+      '사진 선택',
+      Icons.photo_library_outlined,
+    );
+    return LayoutBuilder(
+      builder: (context, size) {
+        if (size.maxWidth < 270 &&
+            MediaQuery.textScalerOf(context).scale(14) > 25) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [capture, const SizedBox(height: 8), select],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: capture),
+            const SizedBox(width: 10),
+            Expanded(child: select),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _editor(BuildContext context, PendingPhotoSetRequest draft) {
+    final colors = Theme.of(context).colorScheme;
+    final type = Theme.of(context).textTheme;
+    final enabled = coordinator.draft != null && _canEdit;
+    final canSave =
+        enabled &&
+        coordinator.inputErrors.isEmpty &&
+        (draft.photos.isNotEmpty || draft.expected.photos.isNotEmpty);
+    final full = draft.photos.length == _editorPhotoLimit;
+    final title = '${_stage(draft.stage)} 사진';
+    final guidance = '밝은 곳에서 물건이 겹치지 않게 찍고, 여권·카드·얼굴 등 개인정보는 빼주세요.';
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    final inline = widget.onFinished != null;
+    final inSheet = ModalRoute.of(context) is PhotoManagementSheetRoute;
+    final actions = <Widget>[
+      const SizedBox(height: 10),
+      FilledButton(
+        key: const Key('bundle-editor-save'),
+        onPressed: canSave ? () => _save(context) : null,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(48),
+          backgroundColor: colors.primary,
+          foregroundColor: colors.onPrimary,
+          disabledBackgroundColor: colors.surfaceContainer,
+          disabledForegroundColor: colors.onSurfaceVariant,
+        ).copyWith(animationDuration: duration),
+        child: Text(_saving ? '저장 중…' : '점검 사진 저장'),
+      ),
+      if (widget.allowAnalysis && draft.photos.isNotEmpty)
+        TextButton(
+          key: const Key('bundle-editor-analyze'),
+          onPressed: canSave ? () => _save(context, analyze: true) : null,
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+          child: const Text('저장 후 전송 확인'),
+        ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final media = MediaQuery.of(context);
+        final pinActions = inline
+            ? constraints.maxHeight >= 320
+            : media.size.height - media.viewInsets.bottom >= 440;
+        return SafeArea(
+          top: !inSheet && !inline,
+          minimum: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: Text(title, style: tripFormTitleStyle(context)),
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('bundle-editor-cancel'),
+                      tooltip: '편집 취소',
+                      onPressed: enabled ? () => _finish(context, false) : null,
+                      icon: const Icon(Icons.close, size: 22),
+                    ),
+                  ],
+                ),
                 Flexible(
+                  fit: inline && pinActions ? FlexFit.tight : FlexFit.loose,
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
+                    key: const Key('bundle-editor-scroll'),
+                    padding: const EdgeInsets.only(top: 2, bottom: 4),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          '${_stage(draft.stage)} 사진 편집 ${draft.photos.length}/3',
-                          style: Theme.of(context).textTheme.titleLarge,
+                          '이 단계의 점검 사진을 앱에 보관해요.',
+                          style: type.bodyMedium?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
                         ),
-                        for (var i = 0; i < draft.photos.length; i++) ...[
-                          const Divider(),
-                          _thumbnail(
-                            context,
-                            coordinator,
-                            draft.photos[i],
-                            i + 1,
-                            fullSize: true,
-                          ),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: PopupMenuButton<String>(
-                              key: Key('photo-actions-${i + 1}'),
-                              tooltip: '사진 ${i + 1} 관리',
-                              enabled: enabled,
-                              onSelected: (action) {
-                                if (action == 'up') coordinator.move(i, -1);
-                                if (action == 'down') coordinator.move(i, 1);
-                                if (action == 'replace') {
-                                  coordinator.pick(
-                                    PhotoSource.gallery,
-                                    replaceIndex: i,
-                                  );
-                                }
-                                if (action == 'remove') coordinator.remove(i);
-                              },
-                              itemBuilder: (_) => [
-                                PopupMenuItem(
-                                  value: 'up',
-                                  enabled: i > 0,
-                                  child: Text('사진 ${i + 1} 앞으로'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'down',
-                                  enabled: i < draft.photos.length - 1,
-                                  child: Text('사진 ${i + 1} 뒤로'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'replace',
-                                  child: Text('사진 ${i + 1} 교체'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'remove',
-                                  child: Text('사진 ${i + 1} 제거'),
-                                ),
-                              ],
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text('선택한 사진', style: type.titleSmall),
                             ),
-                          ),
-                        ],
-                        if (draft.photos.length < 3)
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              OutlinedButton.icon(
-                                key: const Key('bundle-camera'),
-                                onPressed: enabled
-                                    ? () => coordinator.pick(PhotoSource.camera)
-                                    : null,
-                                icon: const Icon(Icons.camera_alt_outlined),
-                                label: const Text('추가 촬영'),
+                            const SizedBox(width: 12),
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                '${draft.photos.length} / $_editorPhotoLimit장',
+                                key: const Key('bundle-editor-count'),
+                                style: type.titleSmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
                               ),
-                              OutlinedButton.icon(
-                                key: const Key('bundle-gallery'),
-                                onPressed: enabled
-                                    ? () =>
-                                          coordinator.pick(PhotoSource.gallery)
-                                    : null,
-                                icon: const Icon(Icons.photo_library_outlined),
-                                label: const Text('여러 장 선택'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        _BundleEditorGallery(
+                          coordinator: coordinator,
+                          draft: draft,
+                          enabled: enabled,
+                          onEdit: _showErrorsAfter,
+                          onPreviewChanged: widget.onPreviewChanged,
+                          addActions: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _photoActions(context, draft, enabled),
+                              if (full)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    '최대 $_editorPhotoLimit장까지 등록할 수 있어요. 기존 사진은 더보기에서 교체할 수 있어요.',
+                                    style: type.bodySmall?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          key: const Key('bundle-editor-guidance'),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.info_outline,
+                                size: 17,
+                                color: colors.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  guidance,
+                                  style: type.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
                               ),
                             ],
                           ),
-                        if (coordinator.busy) const Text('사진 준비 중…'),
-                        if (coordinator.error != null)
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              coordinator.error!,
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
+                        ),
+                        if (coordinator.busy && !_saving)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: const Text('사진 준비 중…'),
+                            ),
+                          ),
+                        Column(
+                          key: _feedback,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (coordinator.error != null ||
+                                _saveError != null ||
+                                coordinator.inputErrors.isNotEmpty)
+                              Semantics(
+                                liveRegion: true,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if ((coordinator.error ?? _saveError)
+                                          case final error?)
+                                        Text(
+                                          error,
+                                          style: TextStyle(color: colors.error),
+                                        ),
+                                      for (final error
+                                          in coordinator.inputErrors)
+                                        Text(
+                                          error,
+                                          style: TextStyle(color: colors.error),
+                                        ),
+                                      if (coordinator.inputErrors.isNotEmpty)
+                                        TextButton(
+                                          onPressed: enabled
+                                              ? coordinator.excludeFailedInputs
+                                              : null,
+                                          child: const Text('오류 사진 제외하고 계속'),
+                                        ),
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                        for (final error in coordinator.inputErrors)
-                          Text(
-                            error,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                        if (coordinator.inputErrors.isNotEmpty)
-                          TextButton(
-                            onPressed: coordinator.excludeFailedInputs,
-                            child: const Text('오류 사진 제외하고 계속'),
-                          ),
+                          ],
+                        ),
+                        if (!pinActions) ...actions,
                       ],
                     ),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: OverflowBar(
-                    spacing: 8,
-                    overflowSpacing: 4,
-                    alignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        key: const Key('bundle-editor-cancel'),
-                        onPressed: enabled
-                            ? () => Navigator.pop(context)
-                            : null,
-                        child: const Text('편집 취소'),
-                      ),
-                      FilledButton(
-                        key: const Key('bundle-editor-save'),
-                        onPressed: enabled && coordinator.inputErrors.isEmpty
-                            ? () => _save(context)
-                            : null,
-                        child: const Text('사진 묶음 사용'),
-                      ),
-                    ],
-                  ),
-                ),
+                if (pinActions) ...actions,
               ],
             ),
           ),
-        ),
-      );
-    },
-  );
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = journeySheetColors(theme.colorScheme);
+    return Theme(
+      data: theme.copyWith(colorScheme: colors),
+      child: AnimatedBuilder(
+        animation: coordinator,
+        builder: (context, _) {
+          final draft =
+              coordinator.draft ??
+              (_committingGeneration == coordinator.contextGeneration &&
+                      coordinator.current(coordinator.contextGeneration)
+                  ? _committingDraft
+                  : null);
+          if (draft == null) return const SizedBox.shrink();
+          final route = ModalRoute.of(context);
+          final editor = Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: _editor(context, draft),
+          );
+          return PopScope(
+            canPop:
+                widget.onFinished == null &&
+                (_canEdit || coordinator.draft == null),
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop && _canEdit && route?.isCurrent == true) {
+                widget.onFinished?.call(false);
+              }
+            },
+            child: route is PhotoManagementSheetRoute
+                ? PhotoManagementSheet(
+                    route: route,
+                    canDismiss: () => _canEdit,
+                    child: editor,
+                  )
+                : Material(color: colors.surface, child: editor),
+          );
+        },
+      ),
+    );
+  }
 }
 
 class BundleAnalysisSection extends StatefulWidget {
@@ -772,7 +1086,7 @@ class _BundleAnalysisSectionState extends State<BundleAnalysisSection> {
           scrollable: true,
           content: Text(
             c.configured
-                ? '사진 ${before.set.photos.length}장과 ${purpose == BundlePurpose.discovery ? 6 : before.kinds.length}종류 정보를 Google AI 서비스로 보내요. 개인정보가 없는지 확인해주세요. 소유 여부·수량·실제 수납은 직접 확인해요. 서비스 데이터 이용 조건이 적용되며 다시 분석하면 새 사용량이 발생할 수 있어요.'
+                ? '사진 ${before.set.photos.length}장과 ${purpose == BundlePurpose.discovery ? 6 : before.kinds.length}종류 정보를 Google AI 서비스로 보내요. 개인정보가 없는지 확인해주세요. 소유 여부·수량·실제 수납은 직접 확인해요. 전송 후 기다리기를 중단해도 서버 처리는 계속될 수 있어요. 서비스 이용 조건이 적용되며 다시 분석하면 새 사용량이 발생할 수 있어요.'
                 : 'Firebase AI 연결 설정 후 분석할 수 있어요. 지금도 사진 보관과 직접 점검·기록 저장을 사용할 수 있어요.',
           ),
           actions: [
@@ -782,7 +1096,13 @@ class _BundleAnalysisSectionState extends State<BundleAnalysisSection> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, c.configured),
-              child: Text(c.configured ? '분석 시작' : '확인'),
+              child: Text(
+                !c.configured
+                    ? '확인'
+                    : purpose == BundlePurpose.discovery
+                    ? '사진 ${before.set.photos.length}장 보내고 분석'
+                    : '분석 시작',
+              ),
             ),
           ],
         ),
@@ -1059,6 +1379,13 @@ class BundleResultRow extends StatelessWidget {
       child: result == null
           ? Text(mapping?.kind == null ? '사진 판정: 지원 외 · 수동 점검' : '사진 판정: 미분석')
           : ExpansionTile(
+              key: PageStorageKey((
+                'bundle-result',
+                tripId,
+                stage,
+                item.id,
+                result.analysisId,
+              )),
               tilePadding: EdgeInsets.zero,
               title: Text(
                 '사진 판정: ${result.effective.label}${result.override == null ? '' : ' · 사용자 수정'}',
@@ -1077,6 +1404,13 @@ class BundleResultRow extends StatelessWidget {
                   ),
                 Text('분석 ${_time(result.completedAtUtcMs)}'),
                 ExpansionTile(
+                  key: PageStorageKey((
+                    'bundle-result-info',
+                    tripId,
+                    stage,
+                    item.id,
+                    result.analysisId,
+                  )),
                   title: const Text('분석 정보'),
                   children: [
                     Text('모델: ${result.model}'),
@@ -1333,7 +1667,22 @@ class _BundleDiscoveryDialogState extends State<BundleDiscoveryDialog> {
                               .photos[int.parse(entry.key.substring(1)) - 1]
                               .id,
                         ),
-                        cacheWidth: 256,
+                        cacheWidth: _decodeSize(
+                          _review
+                              .request
+                              .set
+                              .photos[int.parse(entry.key.substring(1)) - 1]
+                              .info,
+                          256,
+                        ).width,
+                        cacheHeight: _decodeSize(
+                          _review
+                              .request
+                              .set
+                              .photos[int.parse(entry.key.substring(1)) - 1]
+                              .info,
+                          256,
+                        ).height,
                         fit: BoxFit.cover,
                         semanticLabel: '근거 사진 ${entry.key.substring(1)}',
                         errorBuilder: (_, _, _) =>
@@ -1349,14 +1698,15 @@ class _BundleDiscoveryDialogState extends State<BundleDiscoveryDialog> {
                   widget.coordinator != null &&
                       _review.request.set.photos.length >
                           int.parse(entry.key.substring(1)) - 1
-                  ? () => _zoom(
+                  ? () => showStagePhotoZoom(
                       context,
-                      widget.coordinator!,
+                      widget.coordinator!.photos.files,
                       _review.request.set.photos[int.parse(
                             entry.key.substring(1),
                           ) -
                           1],
                       int.parse(entry.key.substring(1)),
+                      photoContext: '분석 당시',
                     )
                   : null,
             ),

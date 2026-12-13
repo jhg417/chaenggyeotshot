@@ -9,6 +9,14 @@ import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
 class DelayedRepository implements TripRepository {
   @override
+  Future<PackingItem> setImportant(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool important, {
+    required bool Function() isCurrent,
+  }) => throw UnimplementedError();
+  @override
   Future<InspectionRecordDetail> saveInspectionRecord(
     String ownerId,
     int tripId,

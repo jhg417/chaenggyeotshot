@@ -148,9 +148,10 @@ void main() {
   testWidgets(
     'local SDK reset keeps UID and all SQLite values, checks, records and photo bytes',
     (tester) async {
-      final root = await Directory.systemTemp.createTemp(
+      final temporary = await Directory.systemTemp.createTemp(
         'password-reset-test-',
       );
+      final root = Directory(await temporary.resolveSymbolicLinks());
       final app = await Firebase.initializeApp(
         name: 'password-reset-fixture',
         demoProjectId: 'demo-chaenggyeotshot',
@@ -160,7 +161,8 @@ void main() {
         'AUTH_EMULATOR_HOST',
         defaultValue: '10.0.2.2',
       );
-      await auth.useAuthEmulator(host, 9099);
+      // Keep the SDK and the direct OOB request on the same forwarded host.
+      await auth.useAuthEmulator(host, 9099, automaticHostMapping: false);
       final gateway = FirebaseAuthGateway(auth);
       final stamp = DateTime.now().microsecondsSinceEpoch;
       final email = 'reset-$stamp@example.test';
@@ -263,11 +265,11 @@ void main() {
         await gateway.signOut();
         await repository.close();
         await app.delete();
-        if (!p.isWithin(Directory.systemTemp.path, root.path) ||
-            !p.basename(root.path).startsWith('password-reset-test-')) {
+        if (!p.isWithin(Directory.systemTemp.path, temporary.path) ||
+            !p.basename(temporary.path).startsWith('password-reset-test-')) {
           throw StateError('Unexpected test directory');
         }
-        await root.delete(recursive: true);
+        await temporary.delete(recursive: true);
       }
     },
   );

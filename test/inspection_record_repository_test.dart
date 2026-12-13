@@ -1,6 +1,9 @@
+import 'support/pre_importance_snapshot.dart';
+
 import 'dart:io';
 
 import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
+import 'package:chaenggyeotshot/features/records/inspection_record.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -35,8 +38,8 @@ void main() {
   Future<List<Object>> original() async {
     final db = await databaseFactoryFfi.openDatabase(file);
     return [
-      await db.query('trips', orderBy: 'id'),
-      await db.query('packing_items', orderBy: 'id'),
+      beforePlanningRows(await db.query('trips', orderBy: 'id')),
+      beforeImportanceRows(await db.query('packing_items', orderBy: 'id')),
     ];
   }
 
@@ -56,7 +59,7 @@ void main() {
     );
     expect(await original(), expected);
     final db = await databaseFactoryFfi.openDatabase(file);
-    expect(await db.getVersion(), 10);
+    expect(await db.getVersion(), tripDatabaseVersion);
     expect((await repo.listInspectionRecords('alice')).records, isEmpty);
     await repo.close();
     repo = await SqliteTripRepository.open(
@@ -250,7 +253,7 @@ void main() {
   });
   test('pagination filters and same-time ordering never omit or duplicate snapshots', () async {
     final ids = <int>[];
-    for (var i = 0; i < 33; i++) {
+    for (var i = 0; i < 105; i++) {
       ids.add(
         (await repo.saveInspectionRecord(
               'alice',
@@ -271,23 +274,32 @@ void main() {
     final db = await databaseFactoryFfi.openDatabase(file);
     await db.update(
       'inspection_records',
-      {'saved_at_utc_ms': 1000},
+      {
+        'saved_at_utc_ms': DateTime.utc(2025, 12, 31, 16).millisecondsSinceEpoch,
+        'saved_offset_minutes': 540,
+      },
       where: 'owner_id=?',
       whereArgs: ['alice'],
     );
     final first = await repo.listInspectionRecords('alice', limit: 30);
     expect(first.records.length, 30);
     expect(first.nextCursor, isNotNull);
-    final second = await repo.listInspectionRecords(
-      'alice',
-      cursor: first.nextCursor,
-      limit: 30,
-    );
+    final loaded = [...first.records];
+    var cursor = first.nextCursor;
+    while (cursor != null) {
+      final page = await repo.listInspectionRecords(
+        'alice',
+        cursor: cursor,
+        limit: 30,
+      );
+      loaded.addAll(page.records);
+      cursor = page.nextCursor;
+    }
     expect(
-      [...first.records, ...second.records].map((dynamic r) => r.id).toList(),
+      loaded.map((record) => record.id).toList(),
       ids.reversed.toList(),
     );
-    expect(second.nextCursor, isNull);
+    expect(recordTime(loaded.first), '2026.01.01 01:00 (UTC+09:00)');
     expect(
       (await repo.listInspectionRecords(
         'alice',
@@ -304,7 +316,9 @@ void main() {
     final broken = '${temp.path}/broken.db';
     await createReturningDatabase(databaseFactoryFfi, broken);
     var db = await databaseFactoryFfi.openDatabase(broken);
-    final oldRows = await db.query('packing_items', orderBy: 'id');
+    final oldRows = beforeImportanceRows(
+      await db.query('packing_items', orderBy: 'id'),
+    );
     await db.execute('CREATE TABLE inspection_record_items (occupied INTEGER)');
     await db.close();
     await expectLater(
@@ -330,7 +344,10 @@ void main() {
       ),
       isEmpty,
     );
-    expect(await db.query('packing_items', orderBy: 'id'), oldRows);
+    expect(
+      beforeImportanceRows(await db.query('packing_items', orderBy: 'id')),
+      oldRows,
+    );
     await db.close();
     for (final version in [1, 2]) {
       final legacy = '${temp.path}/v$version.db';

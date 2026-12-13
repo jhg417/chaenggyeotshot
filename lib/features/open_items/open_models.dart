@@ -2,9 +2,10 @@ import 'dart:convert';
 
 import '../analysis/analysis_models.dart';
 import '../bundles/bundle_models.dart';
+import '../photos/photo_evidence_box.dart';
 import '../trips/trip_models.dart';
 
-const openPromptVersion = 'packing-open-v3';
+const openPromptVersion = 'packing-open-v4';
 const openAggregationVersion = 'item_reference_v1';
 const openMaximumSubjects = 20;
 
@@ -60,16 +61,47 @@ class OpenSubject {
     this.profileRevision = 0,
     this.contextRevision = 0,
     this.indistinguishable = false,
+    this.suggestedCategory,
   });
   final String key, comparisonName, hint;
   final int? itemId;
   final int profileRevision, contextRevision;
   final bool indistinguishable;
+  final PackingCategory? suggestedCategory;
   Map<String, String> toWireJson() => {
     'key': key,
     'name': comparisonName,
     'hint': hint,
   };
+}
+
+/// Used for the consent preview and again after the repository checks the
+/// confirmed profiles. Request numbers follow selection order. Duplicate
+/// detection still uses all targets in this stage, including unselected ones.
+List<OpenSubject> openComparisonSubjects(
+  List<OpenProfile> profiles,
+  Iterable<int> itemIds,
+  ChecklistStage stage,
+) {
+  final ambiguous = indistinguishableOpenItemIds(profiles);
+  final byId = {for (final profile in profiles) profile.itemId: profile};
+  final subjects = <OpenSubject>[];
+  for (final id in itemIds) {
+    final profile = byId[id];
+    if (profile == null) throw const AnalysisFailure('INVALID_INPUT');
+    subjects.add(
+      OpenSubject(
+        key: 'T${subjects.length + 1}',
+        itemId: profile.itemId,
+        comparisonName: profile.comparisonName,
+        hint: profile.hint,
+        profileRevision: profile.revision,
+        contextRevision: profile.contextRevisionFor(stage),
+        indistinguishable: ambiguous.contains(profile.itemId),
+      ),
+    );
+  }
+  return subjects;
 }
 
 /// Validates the entire user-confirmed payload before any SDK invocation.
@@ -104,9 +136,11 @@ class OpenCandidate {
     required this.key,
     required this.name,
     required Map<String, AnalysisFinding> observations,
+    this.suggestedCategory,
   }) : observations = Map.unmodifiable(observations);
   final String key, name;
   final Map<String, AnalysisFinding> observations;
+  final PackingCategory? suggestedCategory;
   AnalysisVerdict get aggregate => _aggregate(observations.values);
 }
 
@@ -204,15 +238,42 @@ class OpenAnalysisResponse {
 
 bool _fields(Map<String, dynamic> data, Set<String> keys) =>
     data.length == keys.length && data.keys.every(keys.contains);
+
+bool _fieldsWithOptional(
+  Map<String, dynamic> data,
+  Set<String> required,
+  String optional,
+) =>
+    required.every(data.containsKey) &&
+    data.keys.every((key) => required.contains(key) || key == optional);
+
+PackingCategory? parseSuggestedPackingCategory(Object? value) => PackingCategory
+    .values
+    .where((category) => category.name == value)
+    .firstOrNull;
+
+PhotoEvidenceBox? decodeStoredOpenBox(Object? text) {
+  if (text is! String || text.length > 256) return null;
+  try {
+    return PhotoEvidenceBox.fromJson(jsonDecode(text));
+  } on FormatException {
+    return null;
+  }
+}
+
 AnalysisFinding _finding(Map<String, dynamic> row) {
   if (row['verdict'] is! String ||
       row['reason'] is! String ||
       !_validText(row['reason'] as String, 120)) {
     throw const FormatException();
   }
+  final verdict = AnalysisVerdict.fromKey(row['verdict'] as String);
   return AnalysisFinding(
-    AnalysisVerdict.fromKey(row['verdict'] as String),
+    verdict,
     (row['reason'] as String).trim(),
+    box: verdict == AnalysisVerdict.seen
+        ? PhotoEvidenceBox.fromJson(row['box'])
+        : null,
   );
 }
 
@@ -246,7 +307,11 @@ OpenAnalysisResponse parseOpenAnalysisResponse(
       final candidates = <OpenCandidate>[];
       for (final candidate in data['candidates'] as List) {
         if (candidate is! Map<String, dynamic> ||
-            !_fields(candidate, {'key', 'name', 'observations'}) ||
+            !_fieldsWithOptional(candidate, {
+              'key',
+              'name',
+              'observations',
+            }, 'category') ||
             candidate['key'] is! String ||
             candidate['name'] is! String ||
             candidate['observations'] is! List) {
@@ -255,7 +320,7 @@ OpenAnalysisResponse parseOpenAnalysisResponse(
         final observations = <String, AnalysisFinding>{};
         for (final row in candidate['observations'] as List) {
           if (row is! Map<String, dynamic> ||
-              !_fields(row, {'slot', 'verdict', 'reason'}) ||
+              !_fieldsWithOptional(row, {'slot', 'verdict', 'reason'}, 'box') ||
               row['slot'] is! String ||
               observations.containsKey(row['slot'])) {
             throw const FormatException();
@@ -267,6 +332,9 @@ OpenAnalysisResponse parseOpenAnalysisResponse(
             key: candidate['key'] as String,
             name: candidate['name'] as String,
             observations: observations,
+            suggestedCategory: parseSuggestedPackingCategory(
+              candidate['category'],
+            ),
           ),
         );
       }
@@ -292,7 +360,7 @@ OpenAnalysisResponse parseOpenAnalysisResponse(
         final rows = <String, AnalysisFinding>{};
         for (final row in photo['results'] as List) {
           if (row is! Map<String, dynamic> ||
-              !_fields(row, {'key', 'verdict', 'reason'}) ||
+              !_fieldsWithOptional(row, {'key', 'verdict', 'reason'}, 'box') ||
               row['key'] is! String ||
               rows.containsKey(row['key'])) {
             throw const FormatException();
@@ -362,6 +430,7 @@ class OpenResult {
     this.aggregationVersion = openAggregationVersion,
     this.stale = false,
     this.indistinguishable = false,
+    this.analysisPhotos,
     List<OpenPhotoFinding> findings = const [],
   }) : findings = List.unmodifiable(findings);
   final int analysisId,
@@ -381,6 +450,7 @@ class OpenResult {
   final AnalysisVerdict original;
   final AnalysisVerdict? override;
   final bool stale, indistinguishable;
+  final BundlePhotoSet? analysisPhotos;
   final List<OpenPhotoFinding> findings;
   AnalysisVerdict get effective => override ?? original;
 }
@@ -446,10 +516,12 @@ class OpenChoice {
     this.allowDuplicate = false,
     required this.quantityConfirmed,
     this.hint = '',
+    this.category = PackingCategory.unclassified,
   });
   final String candidateKey, name, memo, hint;
   final int quantity;
   final bool selected, allowDuplicate, quantityConfirmed;
+  final PackingCategory category;
 }
 
 class OpenReceipt {

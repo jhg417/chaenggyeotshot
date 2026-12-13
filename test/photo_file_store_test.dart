@@ -341,6 +341,16 @@ void main() {
     },
   );
 
+  test('one remaining slot opens a single gallery picker, retaining cancel and metadata settings', () async {
+    final picker = _Picker();
+    final gateway = ImagePickerPhotoGateway(picker: picker);
+    expect(await gateway.selectMany(1), isEmpty);
+    expect(picker.lastSource, ImageSource.gallery);
+    expect(picker.fullMetadata, isFalse);
+    picker.singleResult = XFile('replacement.png');
+    expect((await gateway.selectMany(1)).single.path, 'replacement.png');
+  });
+
   test(
     'native gateway preserves cancellation and translates platform failures',
     () async {
@@ -399,6 +409,7 @@ class _StreamFile extends XFile {
 
 class _Picker extends ImagePicker {
   ImageSource? lastSource;
+  XFile? singleResult;
   bool? fullMetadata;
   PlatformException? error;
   LostDataResponse lost = LostDataResponse.empty();
@@ -414,7 +425,7 @@ class _Picker extends ImagePicker {
     lastSource = source;
     fullMetadata = requestFullMetadata;
     if (error != null) throw error!;
-    return null;
+    return singleResult;
   }
 
   @override

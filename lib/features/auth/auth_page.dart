@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'auth_layout.dart';
 import 'auth_gateway.dart';
 import 'password_reset_form.dart';
 
@@ -18,6 +19,7 @@ class _AuthPageState extends State<AuthPage> with WidgetsBindingObserver {
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirmation = TextEditingController();
+  final _confirmationFocus = FocusNode();
   bool _register = false;
   bool _busy = false;
   bool _showPassword = false;
@@ -136,6 +138,7 @@ class _AuthPageState extends State<AuthPage> with WidgetsBindingObserver {
     _email.dispose();
     _password.dispose();
     _confirmation.dispose();
+    _confirmationFocus.dispose();
     super.dispose();
   }
 
@@ -162,204 +165,200 @@ class _AuthPageState extends State<AuthPage> with WidgetsBindingObserver {
     }
   }
 
+  void _toggleRegister() {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    _form.currentState!.reset();
+    setState(() {
+      _register = !_register;
+      _showPassword = _showConfirmation = false;
+      _error = null;
+      _confirmation.clear();
+    });
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_resetMode,
+    canPop: !_resetMode && !_register,
     onPopInvokedWithResult: (didPop, result) {
-      if (!didPop && _resetMode) _returnToLogin();
+      if (didPop) return;
+      if (_resetMode) {
+        _returnToLogin();
+      } else if (_register) {
+        _toggleRegister();
+      }
     },
-    child: Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: AutofillGroup(
-                child: _resetMode
-                    ? PasswordResetForm(
-                        formKey: _resetForm,
-                        email: _resetEmail,
-                        busy: _resetBusy,
-                        accepted: _resetAccepted,
-                        remainingSeconds: _remainingSeconds,
-                        error: _resetError,
-                        onSubmit: _sendReset,
-                        onBack: _returnToLogin,
-                        onEmailChanged: (_) => setState(() {
-                          _resetAccepted = false;
-                          _acceptedEmail = null;
-                          _resetError = null;
-                        }),
-                      )
-                    : Form(
-                        key: _form,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Icon(
-                              Icons.luggage_outlined,
-                              size: 64,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              '챙겼샷',
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.headlineLarge,
-                            ),
-                            const SizedBox(height: 8),
-                            const Text(
-                              '여행의 시작, 준비물부터 차근차근',
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 32),
-                            Text(
-                              _register ? '회원가입' : '로그인',
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                            const SizedBox(height: 20),
-                            TextFormField(
-                              key: const Key('email'),
-                              controller: _email,
-                              enabled: !_busy,
-                              decoration: const InputDecoration(
-                                labelText: '이메일',
-                              ),
-                              keyboardType: TextInputType.emailAddress,
-                              textInputAction: TextInputAction.next,
-                              autofillHints: const [AutofillHints.email],
-                              autocorrect: false,
-                              validator: (value) =>
-                                  RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                                      .hasMatch(value!.trim())
-                                  ? null
-                                  : '이메일 주소를 확인해주세요.',
-                            ),
-                            const SizedBox(height: 16),
-                            TextFormField(
-                              key: const Key('password'),
-                              controller: _password,
-                              enabled: !_busy,
-                              obscureText: !_showPassword,
-                              decoration: InputDecoration(
-                                labelText: '비밀번호',
-                                helperText: _register
-                                    ? '보안 기준에 맞지 않으면 가입 시 안내해요.'
-                                    : null,
-                                helperMaxLines: 3,
-                                suffixIcon: IconButton(
-                                  tooltip: _showPassword
-                                      ? '비밀번호 숨기기'
-                                      : '비밀번호 보기',
-                                  onPressed: _busy
-                                      ? null
-                                      : () => setState(
-                                          () => _showPassword = !_showPassword,
-                                        ),
-                                  icon: Icon(
-                                    _showPassword
-                                        ? Icons.visibility_off_outlined
-                                        : Icons.visibility_outlined,
-                                  ),
-                                ),
-                              ),
-                              autofillHints: [
-                                _register
-                                    ? AutofillHints.newPassword
-                                    : AutofillHints.password,
-                              ],
-                              textInputAction: _register
-                                  ? TextInputAction.next
-                                  : TextInputAction.done,
-                              onFieldSubmitted: (_) {
-                                if (!_register) _submit();
-                              },
-                              validator: (value) =>
-                                  value!.isEmpty ? '비밀번호를 입력해주세요.' : null,
-                            ),
-                            if (_register) ...[
-                              const SizedBox(height: 16),
-                              TextFormField(
-                                key: const Key('confirm-password'),
-                                controller: _confirmation,
-                                enabled: !_busy,
-                                obscureText: !_showConfirmation,
-                                decoration: InputDecoration(
-                                  labelText: '비밀번호 확인',
-                                  suffixIcon: IconButton(
-                                    tooltip: _showConfirmation
-                                        ? '비밀번호 확인 숨기기'
-                                        : '비밀번호 확인 보기',
-                                    onPressed: _busy
-                                        ? null
-                                        : () => setState(
-                                            () => _showConfirmation =
-                                                !_showConfirmation,
-                                          ),
-                                    icon: Icon(
-                                      _showConfirmation
-                                          ? Icons.visibility_off_outlined
-                                          : Icons.visibility_outlined,
-                                    ),
-                                  ),
-                                ),
-                                textInputAction: TextInputAction.done,
-                                onFieldSubmitted: (_) => _submit(),
-                                validator: (value) => value == _password.text
-                                    ? null
-                                    : '비밀번호가 일치하지 않아요.',
-                              ),
-                            ],
-                            if (_error != null) ...[
-                              const SizedBox(height: 16),
-                              Text(
-                                _error!,
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
-                                ),
-                                semanticsLabel: _error,
-                              ),
-                            ],
-                            const SizedBox(height: 24),
-                            FilledButton(
-                              key: const Key('auth-submit'),
-                              onPressed: _busy ? null : _submit,
-                              child: Text(
-                                _busy
-                                    ? '처리 중…'
-                                    : _register
-                                    ? '가입하기'
-                                    : '로그인',
-                              ),
-                            ),
-                            if (!_register)
-                              TextButton(
-                                key: const Key('forgot-password'),
-                                onPressed: _busy ? null : _showReset,
-                                child: const Text('비밀번호를 잊으셨나요?'),
-                              ),
-                            TextButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => setState(() {
-                                      _register = !_register;
-                                      _showPassword = false;
-                                      _showConfirmation = false;
-                                      _error = null;
-                                      _confirmation.clear();
-                                      _form.currentState!.reset();
-                                    }),
-                              child: Text(_register ? '로그인으로 돌아가기' : '회원가입'),
-                            ),
-                          ],
-                        ),
-                      ),
+    child: AuthLayout(
+      busy: _busy,
+      onBack: _resetMode
+          ? _returnToLogin
+          : _register
+          ? _toggleRegister
+          : null,
+      child: _resetMode
+          ? PasswordResetForm(
+              formKey: _resetForm,
+              email: _resetEmail,
+              busy: _resetBusy,
+              accepted: _resetAccepted,
+              remainingSeconds: _remainingSeconds,
+              error: _resetError,
+              onSubmit: _sendReset,
+              onBack: _returnToLogin,
+              onEmailChanged: (_) => setState(() {
+                _resetAccepted = false;
+                _acceptedEmail = null;
+                _resetError = null;
+              }),
+            )
+          : _credentials(context),
+    ),
+  );
+
+  Widget _credentials(BuildContext context) => Form(
+    key: _form,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_register)
+          const AuthHeading('새로운 여정을 시작해요.', '첫 여행을 준비해 보세요.')
+        else
+          const AuthHeading('다시 만나서 반가워요.', '여행 준비를 이어가 보세요.'),
+        const SizedBox(height: 22),
+        TextFormField(
+          key: const Key('email'),
+          controller: _email,
+          enabled: !_busy,
+          decoration: const InputDecoration(
+            labelText: '이메일',
+            prefixIcon: Icon(Icons.mail_outline_rounded, size: 21),
+          ),
+          keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.next,
+          autofillHints: const [AutofillHints.email],
+          autocorrect: false,
+          validator: (value) =>
+              RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value!.trim())
+              ? null
+              : '이메일 주소를 확인해주세요.',
+        ),
+        const SizedBox(height: 14),
+        _passwordField(confirmation: false),
+        if (_register) ...[
+          const SizedBox(height: 14),
+          _passwordField(confirmation: true),
+          const SizedBox(height: 22),
+        ] else
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              key: const Key('forgot-password'),
+              onPressed: _busy ? null : _showReset,
+              child: const Text(
+                '비밀번호를 잊으셨나요?',
+                style: TextStyle(color: authMuted),
               ),
+            ),
+          ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          ),
+        FilledButton(
+          key: const Key('auth-submit'),
+          onPressed: _busy ? null : _submit,
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              _busy
+                  ? '처리 중…'
+                  : _register
+                  ? '가입하기'
+                  : '로그인',
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              _register ? '이미 계정이 있으신가요?' : '처음이신가요?',
+              style: const TextStyle(color: authMuted),
+            ),
+            TextButton(
+              onPressed: _busy ? null : _toggleRegister,
+              child: Text(_register ? '로그인' : '회원가입'),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _passwordField({required bool confirmation}) {
+    final visible = confirmation ? _showConfirmation : _showPassword;
+    final label = confirmation ? '비밀번호 확인' : '비밀번호';
+    final next = _register && !confirmation;
+    return TextFormField(
+      key: Key(confirmation ? 'confirm-password' : 'password'),
+      controller: confirmation ? _confirmation : _password,
+      focusNode: confirmation ? _confirmationFocus : null,
+      enabled: !_busy,
+      obscureText: !visible,
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: next ? '보안 기준에 맞지 않으면 가입 시 안내해요.' : null,
+        helperMaxLines: 3,
+        prefixIcon: const Icon(Icons.lock_outline_rounded, size: 21),
+        suffixIcon: IconButton(
+          tooltip: '$label ${visible ? '숨기기' : '보기'}',
+          onPressed: _busy
+              ? null
+              : () => setState(() {
+                  if (confirmation) {
+                    _showConfirmation = !visible;
+                  } else {
+                    _showPassword = !visible;
+                  }
+                }),
+          icon: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 140),
+            child: Icon(
+              visible
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+              size: 21,
+              key: ValueKey(visible),
             ),
           ),
         ),
       ),
-    ),
-  );
+      autofillHints: [
+        _register ? AutofillHints.newPassword : AutofillHints.password,
+      ],
+      textInputAction: next ? TextInputAction.next : TextInputAction.done,
+      // Keep the IME's next action on the fields, skipping the visibility control.
+      onEditingComplete: next ? _confirmationFocus.requestFocus : null,
+      onFieldSubmitted: (_) {
+        if (!next) _submit();
+      },
+      validator: (value) {
+        if (confirmation) {
+          return value == _password.text ? null : '비밀번호가 일치하지 않아요.';
+        }
+        return value!.isEmpty ? '비밀번호를 입력해주세요.' : null;
+      },
+    );
+  }
 }

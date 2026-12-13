@@ -1,6 +1,50 @@
 part of '../trips/trip_repository.dart';
 
+const tripDatabaseVersion = 16;
+const _travelChatSql =
+    'CREATE TABLE travel_chat_turns ('
+    'sequence INTEGER PRIMARY KEY, '
+    'trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE, '
+    'request_id TEXT NOT NULL CHECK(length(trim(request_id)) > 0), '
+    'question TEXT NOT NULL CHECK(length(question) BETWEEN 1 AND 320), '
+    'advice_json TEXT NOT NULL, UNIQUE(trip_id, request_id))';
+const _weatherSelectionSql =
+    'ALTER TABLE trips ADD COLUMN weather_selection TEXT';
+const _coverTableSql =
+    'CREATE TABLE trip_covers (trip_id INTEGER PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE, image BLOB NOT NULL CHECK(length(image) BETWEEN 1 AND 850000), credit TEXT NOT NULL)';
+
+Future<void> _addTripPlanningColumns(DatabaseExecutor db) async {
+  const datePattern = '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]';
+  const categories =
+      "'unclassified','documents','clothing','toiletries','electronics','other'";
+  await db.execute(
+    "ALTER TABLE trips ADD COLUMN destination TEXT NOT NULL DEFAULT '' CHECK(destination=trim(destination))",
+  );
+  await db.execute(
+    "ALTER TABLE trips ADD COLUMN start_date TEXT CHECK(start_date IS NULL OR start_date GLOB '$datePattern')",
+  );
+  await db.execute(
+    "ALTER TABLE trips ADD COLUMN end_date TEXT CHECK((start_date IS NULL AND end_date IS NULL) OR (start_date IS NOT NULL AND end_date IS NOT NULL AND end_date GLOB '$datePattern' AND end_date>=start_date))",
+  );
+  await db.execute(
+    "ALTER TABLE packing_items ADD COLUMN category TEXT NOT NULL DEFAULT 'unclassified' CHECK(category IN ($categories))",
+  );
+  await db.execute(
+    'ALTER TABLE open_analysis_subjects ADD COLUMN suggested_category TEXT CHECK(suggested_category IS NULL OR suggested_category IN ($categories))',
+  );
+  await db.execute(
+    'ALTER TABLE open_photo_findings ADD COLUMN bounding_box TEXT CHECK(bounding_box IS NULL OR length(bounding_box)<=256)',
+  );
+}
+
 const _storageColumns = <String, List<String>>{
+  'trip_import_receipts': [
+    'owner_id',
+    'request_id',
+    'request_payload',
+    'created_trip_id',
+    'state',
+  ],
   'ai_analyses': [
     'id',
     'owner_id',
@@ -295,6 +339,7 @@ const _storageColumns = <String, List<String>>{
     'profile_revision',
     'context_revision',
     'indistinguishable',
+    'suggested_category',
   ],
   'open_item_profiles': [
     'item_id',
@@ -314,6 +359,7 @@ const _storageColumns = <String, List<String>>{
     'photo_id',
     'original_verdict',
     'original_reason',
+    'bounding_box',
   ],
   'packing_item_ai_types': [
     'item_id',
@@ -332,6 +378,8 @@ const _storageColumns = <String, List<String>>{
     'return_checked',
     'return_target',
     'is_return_only',
+    'is_important',
+    'category',
   ],
   'pending_photo_request': [
     'singleton_id',
@@ -395,7 +443,15 @@ const _storageColumns = <String, List<String>>{
     'width',
     'height',
   ],
-  'trips': ['id', 'owner_id', 'name'],
+  'trips': [
+    'id',
+    'owner_id',
+    'name',
+    'destination',
+    'start_date',
+    'end_date',
+    'weather_selection',
+  ],
 };
 
 const _storageIndexTables = <String, String>{
@@ -420,7 +476,7 @@ const _storageIndexTables = <String, String>{
 
 extension _StorageChecks on SqliteTripRepository {
   Future<void> _checkStructure() async {
-    if (await _database.getVersion() != 10) {
+    if (await _database.getVersion() != tripDatabaseVersion) {
       throw const StorageFailure(StorageFailureCause.incompatibleData);
     }
     await _checkStorageSemanticStructure(_database);
@@ -463,6 +519,10 @@ extension _StorageChecks on SqliteTripRepository {
           }
         }
       }
+      await _tripImports.checkAll();
+      for (final row in await _database.query('travel_chat_turns')) {
+        SqliteTripRepository._chatTurn(row);
+      }
       await _checkHistoricalLegacyPayloads(_database);
       for (final row in await _database.query('packing_items')) {
         SqliteTripRepository._itemFromRow(row);
@@ -470,6 +530,7 @@ extension _StorageChecks on SqliteTripRepository {
       for (final row in await _database.query('trips')) {
         final uid = row['owner_id'] as String, trip = row['id'] as int;
         SqliteTripRepository._validateOwner(uid);
+        SqliteTripRepository._planFromRow(row);
         for (final stage in ChecklistStage.values) {
           await _photos.get(uid, trip, stage);
           await _bundles.get(uid, trip, stage);

@@ -392,4 +392,41 @@ void main() {
     expect((await repository.listInspectionRecords('alice')).records, isEmpty);
     expect((await repository.listItems('alice', tripId)).length, 1);
   });
+  test(
+    'importance alone preserves a prepared bundle record snapshot',
+    () async {
+      final draft = await repository.prepareRecordEvidence(
+        'alice',
+        tripId,
+        ChecklistStage.departure,
+      );
+      final item = (await repository.listItems('alice', tripId)).single;
+      await repository.setImportant(
+        'alice',
+        tripId,
+        item.id,
+        true,
+        isCurrent: () => true,
+      );
+      final fresh = await repository.prepareRecordEvidence(
+        'alice',
+        tripId,
+        ChecklistStage.departure,
+      );
+      expect(fresh.fingerprint, draft.fingerprint);
+      final record = await repository.saveBundleRecordEvidence(
+        draft,
+        'star-bundle',
+        photoTokens: {0: '4' * 48, 1: '5' * 48, 2: '6' * 48},
+        omittedPositions: {},
+        isCurrent: () => true,
+      );
+      expect(record.evidence!.format, 2);
+      expect(record.items.single.isImportant, isFalse);
+      expect(
+        (await repository.listItems('alice', tripId)).single.isImportant,
+        isTrue,
+      );
+    },
+  );
 }

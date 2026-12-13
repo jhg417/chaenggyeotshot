@@ -1,3 +1,4 @@
+import 'package:chaenggyeotshot/features/open_items/open_preparation_layout.dart';
 import 'package:chaenggyeotshot/features/trips/return_targets_dialog.dart';
 import 'package:chaenggyeotshot/features/trips/trip_controller.dart';
 import 'package:chaenggyeotshot/features/trips/trip_detail_controller.dart';
@@ -45,9 +46,9 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => ReturnTargetsDialog(
+                onPressed: () => pushOpenPreparation<void>(
+                  context,
+                  ReturnTargetsDialog(
                     controller: detail,
                     onEdit: (_) async {},
                     onDelete: (_) async {},
@@ -61,8 +62,14 @@ void main() {
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
+      expect(find.text('복귀 점검에 포함됨'), findsNothing);
       expect(tester.takeException(), isNull);
-      expect(find.text('닫기').hitTestable(), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('return-targets-close')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('return-targets-close')).hitTestable(),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -84,55 +91,73 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('휴대전화 충전기 복귀 점검 대상'), findsOneWidget);
-    expect(find.byTooltip('휴대전화 충전기 수정·삭제'), findsOneWidget);
+    expect(find.byTooltip('휴대전화 충전기 물품 메뉴'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     semantics.dispose();
   });
-  testWidgets('large text and keyboard can reach the final target and close', (
-    tester,
-  ) async {
-    for (var i = 0; i < 8; i++) {
-      await repo.addItem('ux-fixture', 1, '가상 준비물 $i', 1, '');
-    }
-    await detail.load();
-    final last = detail.items.last;
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(),
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (_) => ReturnTargetsDialog(
-                  controller: detail,
-                  onEdit: (_) async {},
-                  onDelete: (_) async {},
+  testWidgets(
+    'large text and keyboard can reach the last of over 100 targets',
+    (tester) async {
+      for (var i = 0; i < 105; i++) {
+        await repo.addItem('ux-fixture', 1, '가상 준비물 $i', 1, '');
+      }
+      await detail.load();
+      final last = detail.items.last;
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => pushOpenPreparation<void>(
+                  context,
+                  ReturnTargetsDialog(
+                    controller: detail,
+                    onEdit: (_) async {},
+                    onDelete: (_) async {},
+                  ),
                 ),
+                child: const Text('open'),
               ),
-              child: const Text('open'),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(Key('return-target-${last.id}')));
-    await tester.tap(find.byKey(Key('return-target-${last.id}')));
-    await tester.pumpAndSettle();
-    expect((await repo.listItems('ux-fixture', 1)).last.returnTarget, isFalse);
-    expect(find.text('닫기').hitTestable(), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.tap(find.text('닫기'));
-    await tester.pumpAndSettle();
-    expect(find.byType(ReturnTargetsDialog), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(Key('return-target-${last.id}')));
+      final toggle = find.byKey(Key('return-target-${last.id}'));
+      final change = tester.widget<Switch>(toggle).onChanged!;
+      change(false);
+      change(true);
+      await tester.pumpAndSettle();
+      expect(
+        (await repo.listItems('ux-fixture', 1)).last.returnTarget,
+        isFalse,
+      );
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      expect(find.text('복귀 대상 제외'), findsOneWidget);
+      final note = find.textContaining('다시 포함하면 기존 체크가 유지돼요');
+      await tester.ensureVisible(note);
+      await tester.pumpAndSettle();
+      expect(note.hitTestable(), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('return-targets-close')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('return-targets-close')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('return-targets-close')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReturnTargetsDialog), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

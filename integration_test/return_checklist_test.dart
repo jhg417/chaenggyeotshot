@@ -94,6 +94,16 @@ void main() {
       );
       final repo = await SqliteTripRepository.open(databasePath: file);
       try {
+        Future<void> openAction(String key) async {
+          final action = find.byKey(Key(key));
+          if (action.hitTestable().evaluate().isEmpty) {
+            await tester.tap(find.byKey(const Key('detail-menu')));
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+        }
+
         final trip = await repo.createTrip('alice', '제주 여행 · 복귀 점검');
         final towel = await repo.addItem(
           'alice',
@@ -115,7 +125,10 @@ void main() {
             .writeAsBytes(await binding.takeScreenshot('teal-departure'));
         await tester.tap(find.byKey(const Key('stage-return')));
         await tester.pumpAndSettle();
-        expect(find.text('출발 체크: 완료'), findsOneWidget);
+        expect(
+          (await repo.listItems('alice', trip.id)).single.departureChecked,
+          isTrue,
+        );
         expect(
           tester.widget<Checkbox>(find.byKey(Key('check-${towel.id}'))).value,
           isFalse,
@@ -126,14 +139,14 @@ void main() {
           tester,
           () =>
               tester
-                  .widget<FilledButton>(find.byKey(const Key('add-item')))
-                  .onPressed !=
-              null,
+                  .widget<Checkbox>(find.byKey(Key('check-${towel.id}')))
+                  .value ==
+              true,
         );
-        await tester.tap(find.byKey(const Key('add-item')));
-        await tester.pumpAndSettle();
+        await openAction('add-item');
         await tester.enterText(find.byKey(const Key('item-name')), '기념품');
-        await tester.tap(find.text('저장'));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('packing-item-save')));
         await tester.pumpAndSettle();
         await waitForNative(
           tester,
@@ -158,7 +171,8 @@ void main() {
         await File(path.join(folder, 'return-editor-preview.png'))
             .writeAsBytes(await binding.takeScreenshot('return-only-editor'));
         await tester.enterText(find.byKey(const Key('item-quantity')), '2');
-        await tester.tap(find.text('저장'));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('packing-item-save')));
         await tester.pumpAndSettle();
         await waitForNative(
           tester,
@@ -166,13 +180,7 @@ void main() {
         );
         expect((await repo.listItems('alice', trip.id)).last.quantity, 2);
 
-        await tester.scrollUntilVisible(
-          find.text('복귀 대상 관리'),
-          -140,
-          scrollable: find.byType(Scrollable).last,
-        );
-        await tester.tap(find.text('복귀 대상 관리'));
-        await tester.pumpAndSettle();
+        await openAction('return-targets-open');
         await tester.tap(find.byKey(Key('return-target-${towel.id}')));
         await tester.pumpAndSettle();
         await repo.listItems('alice', trip.id);
@@ -185,11 +193,10 @@ void main() {
                   .onPressed !=
               null,
         );
-        await tester.tap(find.text('닫기'));
+        await tester.tap(find.byKey(const Key('return-targets-close')));
         await tester.pumpAndSettle();
         expect(find.text('수건'), findsNothing);
-        await tester.tap(find.text('복귀 대상 관리'));
-        await tester.pumpAndSettle();
+        await openAction('return-targets-open');
         await tester.tap(find.byKey(Key('return-target-${towel.id}')));
         await tester.pumpAndSettle();
         await repo.listItems('alice', trip.id);
@@ -202,7 +209,7 @@ void main() {
                   .onPressed !=
               null,
         );
-        await tester.tap(find.text('닫기'));
+        await tester.tap(find.byKey(const Key('return-targets-close')));
         await tester.pumpAndSettle();
         expect(
           tester.widget<Checkbox>(find.byKey(Key('check-${towel.id}'))).value,

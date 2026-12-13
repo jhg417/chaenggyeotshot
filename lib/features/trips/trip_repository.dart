@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../travel_tools/travel_weather_service.dart';
+import '../travel_assistant/travel_assistant_gateway.dart';
+import '../travel_assistant/travel_chat_store.dart';
 import '../storage/storage_failure.dart';
 import '../storage/storage_health.dart';
 import '../storage/storage_marker.dart';
@@ -8,7 +11,12 @@ import '../storage/storage_marker.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
+import 'dart:typed_data';
+
+import 'trip_cover_data.dart';
 import 'trip_models.dart';
+import 'trip_import_models.dart';
+import 'trip_import_repository.dart';
 import 'return_review_models.dart';
 import '../records/inspection_record.dart';
 import '../records/record_evidence_models.dart';
@@ -32,6 +40,7 @@ part '../photos/photo_store.dart';
 part '../analysis/analysis_store.dart';
 part '../analysis/discovery_store.dart';
 part 'return_review_store.dart';
+part 'trip_import_store.dart';
 part '../bundles/bundle_store.dart';
 part '../bundles/bundle_record_store.dart';
 part '../open_items/open_store.dart';
@@ -47,6 +56,13 @@ class TripAccessException implements Exception {
 }
 
 abstract interface class TripRepository {
+  Future<PackingItem> setImportant(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool important, {
+    required bool Function() isCurrent,
+  });
   Future<List<Trip>> listTrips(String ownerId);
   Future<Trip> createTrip(String ownerId, String name);
   Future<List<PackingItem>> listItems(String ownerId, int tripId);
@@ -113,9 +129,63 @@ abstract interface class TripRepository {
   Future<void> deleteInspectionRecord(String ownerId, int recordId);
 }
 
+abstract interface class ChecklistCopyRepository {
+  Future<Trip> createChecklistCopy(
+    String ownerId, {
+    required String name,
+    required List<({String name, int quantity})> items,
+    required String requestKey,
+    required bool Function() isCurrent,
+  });
+}
+
+abstract interface class TripPlanningRepository {
+  Future<Trip> createPlannedTrip(
+    String ownerId,
+    String name,
+    TripPlan plan, {
+    bool Function()? isCurrent,
+  });
+  Future<Trip> updatePlannedTrip(
+    String ownerId,
+    int tripId,
+    String name,
+    TripPlan plan, {
+    bool Function()? isCurrent,
+  });
+}
+
+abstract interface class PackingCategoryRepository {
+  Future<PackingItem> addCategorizedItem(
+    String ownerId,
+    int tripId,
+    String name,
+    int quantity,
+    String memo,
+    PackingCategory category, {
+    required bool returnOnly,
+    bool Function()? isCurrent,
+  });
+  Future<PackingItem> updateCategorizedItem(
+    String ownerId,
+    int tripId,
+    int itemId,
+    String name,
+    int quantity,
+    String memo,
+    PackingCategory category, {
+    bool Function()? isCurrent,
+  });
+}
+
 class SqliteTripRepository
     implements
         TripRepository,
+        TripPlanningRepository,
+        TravelChatStore,
+        PackingCategoryRepository,
+        TripImportRepository,
+        ChecklistCopyRepository,
         PhotoRepository,
         AnalysisRepository,
         DepartureDiscoveryRepository,
@@ -181,6 +251,123 @@ class SqliteTripRepository
   }
 
   final Database _database;
+
+  @override
+  Future<List<TravelChatTurn>> loadChat(String ownerId, int tripId) => _run(
+    () => _database.transaction((txn) async {
+      await _checkTrip(txn, ownerId, tripId);
+      final rows = await txn.query(
+        'travel_chat_turns',
+        where: 'trip_id=?',
+        whereArgs: [tripId],
+        orderBy: 'sequence',
+      );
+      return rows.map(_chatTurn).toList(growable: false);
+    }),
+    isBenign: _isBenign,
+  );
+
+  static TravelChatTurn _chatTurn(Map<String, Object?> row) =>
+      _decodeStored(() {
+        final id = row['request_id'] as String;
+        final question = row['question'] as String;
+        _validateChat(id, question);
+        return TravelChatTurn(
+          id: id,
+          question: question,
+          advice: TravelAssistantAdvice.parse(row['advice_json'] as String),
+        );
+      });
+
+  static void _validateChat(String id, String question) {
+    if (id.trim().isEmpty ||
+        question.trim().isEmpty ||
+        question.runes.length > 320) {
+      throw const RegistrationException('대화 내용을 확인해 주세요.');
+    }
+  }
+
+  @override
+  Future<void> saveChat(
+    String ownerId,
+    int tripId,
+    TravelChatTurn turn,
+    bool Function() isCurrent,
+  ) => _run(
+    () => _database.transaction((txn) async {
+      storageHealth.ensureAvailable();
+      _requireCurrent(isCurrent);
+      await _checkTrip(txn, ownerId, tripId);
+      _validateChat(turn.id, turn.question);
+      final advice = jsonEncode(turn.advice.toJson());
+      TravelAssistantAdvice.parse(advice);
+      final prior = await txn.query(
+        'travel_chat_turns',
+        where: 'trip_id=? AND request_id=?',
+        whereArgs: [tripId, turn.id],
+      );
+      if (prior.isEmpty) {
+        await txn.insert('travel_chat_turns', {
+          'trip_id': tripId,
+          'request_id': turn.id,
+          'question': turn.question,
+          'advice_json': advice,
+        });
+      } else if (prior.single['question'] != turn.question ||
+          prior.single['advice_json'] != advice) {
+        throw const RegistrationException('이 요청에는 이미 다른 대화가 저장되어 있어요.');
+      }
+      storageHealth.ensureAvailable();
+      _requireCurrent(isCurrent);
+    }),
+    write: true,
+    isBenign: _isBenign,
+  );
+
+  late final _tripImports = _TripImportStore(_database);
+  @override
+  Future<Trip> createChecklistCopy(
+    String ownerId, {
+    required String name,
+    required List<({String name, int quantity})> items,
+    required String requestKey,
+    required bool Function() isCurrent,
+  }) {
+    final snapshot = List<({String name, int quantity})>.unmodifiable(items);
+    return _run(
+      () => _tripImports.saveChecklistCopy(
+        ownerId,
+        name,
+        snapshot,
+        requestKey,
+        () {
+          storageHealth.ensureAvailable();
+          _requireCurrent(isCurrent);
+        },
+      ),
+      write: true,
+      isBenign: _isBenign,
+    );
+  }
+
+  @override
+  Future<TripImportSource> prepareTripImport(String ownerId, int tripId) =>
+      _run(() => _tripImports.prepare(ownerId, tripId), isBenign: _isBenign);
+  @override
+  Future<TripImportReceipt?> findTripImport(
+    TripImportRequest request, {
+    required bool Function() isCurrent,
+  }) => _run(() => _tripImports.find(request, isCurrent), isBenign: _isBenign);
+  @override
+  Future<TripImportReceipt> createTripFromImport(
+    TripImportRequest request, {
+    required bool Function() isCurrent,
+  }) => _run(
+    () => _tripImports.save(request, isCurrent),
+    write: true,
+    isBenign: _isBenign,
+  );
+
   late final _open = _OpenStore(_database);
   @override
   Future<List<OpenProfile>> getOpenProfiles(
@@ -814,12 +1001,12 @@ class SqliteTripRepository
       final db = await selectedFactory.openDatabase(
         file,
         options: OpenDatabaseOptions(
-          version: 10,
+          version: tripDatabaseVersion,
           onUpgrade: _upgradeStorageDatabase,
           onConfigure: (db) async {
             if (exists) {
               final version = await db.getVersion();
-              if (version < 1 || version > 10) {
+              if (version < 1 || version > tripDatabaseVersion) {
                 throw const StorageFailure(
                   StorageFailureCause.incompatibleData,
                 );
@@ -835,7 +1022,7 @@ class SqliteTripRepository
               'CREATE INDEX trips_by_owner ON trips(owner_id, id)',
             );
             await db.execute(
-              "CREATE TABLE packing_items (id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE RESTRICT, name TEXT NOT NULL CHECK(length(trim(name)) > 0), quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity > 0), memo TEXT NOT NULL DEFAULT '', departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1)), return_checked INTEGER NOT NULL DEFAULT 0 CHECK(return_checked IN (0, 1)), return_target INTEGER NOT NULL DEFAULT 1 CHECK(return_target IN (0, 1)), is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1)))",
+              "CREATE TABLE packing_items (id INTEGER PRIMARY KEY AUTOINCREMENT, trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE RESTRICT, name TEXT NOT NULL CHECK(length(trim(name)) > 0), quantity INTEGER NOT NULL CHECK(typeof(quantity) = 'integer' AND quantity > 0), memo TEXT NOT NULL DEFAULT '', departure_checked INTEGER NOT NULL DEFAULT 0 CHECK(departure_checked IN (0, 1)), return_checked INTEGER NOT NULL DEFAULT 0 CHECK(return_checked IN (0, 1)), return_target INTEGER NOT NULL DEFAULT 1 CHECK(return_target IN (0, 1)), is_return_only INTEGER NOT NULL DEFAULT 0 CHECK(is_return_only IN (0, 1)), is_important INTEGER NOT NULL DEFAULT 0 CHECK(is_important IN (0, 1)))",
             );
             await db.execute(
               'CREATE INDEX items_by_trip ON packing_items(trip_id, id)',
@@ -848,6 +1035,11 @@ class SqliteTripRepository
             await _BundleStore.create(db);
             await _OpenStore.create(db);
             await _OpenRecordStore.create(db);
+            await _TripImportStore.create(db);
+            await _addTripPlanningColumns(db);
+            await db.execute(_coverTableSql);
+            await db.execute(_weatherSelectionSql);
+            await db.execute(_travelChatSql);
           },
         ),
       );
@@ -899,7 +1091,7 @@ class SqliteTripRepository
     () async {
       _validateOwner(ownerId);
       final rows = await _database.rawQuery(
-        'SELECT t.id, t.name, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.owner_id = ? GROUP BY t.id, t.name ORDER BY t.id',
+        'SELECT t.*, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.owner_id = ? GROUP BY t.id ORDER BY t.id',
         [ownerId],
       );
       return rows.map(_tripFromRow).toList(growable: false);
@@ -908,7 +1100,40 @@ class SqliteTripRepository
     isBenign: _isBenign,
   );
 
+  Future<TripCoverData?> readCover(String ownerId, int tripId) => _run(
+    () async {
+      final rows = await _database.rawQuery(
+        'SELECT c.image, c.credit FROM trip_covers c JOIN trips t ON t.id=c.trip_id WHERE t.id=? AND t.owner_id=?',
+        [tripId, ownerId],
+      );
+      if (rows.isEmpty) return null;
+      return TripCoverData(
+        rows.single['image'] as Uint8List,
+        credit: rows.single['credit'] as String,
+      );
+    },
+    write: false,
+    isBenign: _isBenign,
+  );
+
+  static Future<void> _insertCover(
+    DatabaseExecutor txn,
+    int tripId,
+    TripCoverData? cover,
+  ) async {
+    if (cover == null) return;
+    if (cover.bytes.isEmpty || cover.bytes.length > TripCoverData.maxBytes) {
+      throw const RegistrationException('표지 사진 크기를 확인해주세요.');
+    }
+    await txn.insert('trip_covers', {
+      'trip_id': tripId,
+      'image': cover.bytes,
+      'credit': cover.credit,
+    });
+  }
+
   static const _counts =
+      '(SELECT credit FROM trip_covers WHERE trip_id=t.id) AS cover_credit, '
       'COUNT(p.id) AS item_count, '
       'SUM(CASE WHEN p.is_return_only = 0 THEN 1 ELSE 0 END) AS departure_count, '
       'SUM(CASE WHEN p.is_return_only = 0 AND p.departure_checked = 1 THEN 1 ELSE 0 END) AS completed_count, '
@@ -923,19 +1148,40 @@ class SqliteTripRepository
     departureItemCount: row['departure_count'] as int,
     returnItemCount: row['return_count'] as int,
     returnCompletedCount: row['return_completed_count'] as int,
+    plan: _planFromRow(row),
+    coverCredit: row['cover_credit'] as String?,
   );
 
   @override
-  Future<Trip> createTrip(String ownerId, String name) => _run(
-    () async {
+  Future<Trip> createTrip(String ownerId, String name) =>
+      createPlannedTrip(ownerId, name, const TripPlan());
+
+  @override
+  Future<Trip> createPlannedTrip(
+    String ownerId,
+    String name,
+    TripPlan plan, {
+    bool Function()? isCurrent,
+  }) => _run(
+    () => _database.transaction((txn) async {
+      _requireCurrent(isCurrent);
       _validateOwner(ownerId);
       final normalized = _name(name, '여행');
-      final id = await _database.insert('trips', {
+      final planValues = _planValues(plan);
+      final id = await txn.insert('trips', {
         'owner_id': ownerId,
         'name': normalized,
+        ...planValues,
       });
-      return Trip(id: id, name: normalized);
-    },
+      await _insertCover(txn, id, plan.newCover);
+      _requireCurrent(isCurrent);
+      return Trip(
+        id: id,
+        name: normalized,
+        plan: _planFromRow(planValues),
+        coverCredit: plan.newCover?.credit,
+      );
+    }),
     write: true,
     isBenign: _isBenign,
   );
@@ -980,19 +1226,47 @@ class SqliteTripRepository
     isBenign: _isBenign,
   );
 
+  @override
+  Future<PackingItem> addCategorizedItem(
+    String ownerId,
+    int tripId,
+    String name,
+    int quantity,
+    String memo,
+    PackingCategory category, {
+    required bool returnOnly,
+    bool Function()? isCurrent,
+  }) => _run(
+    () => _addItem(
+      ownerId,
+      tripId,
+      name,
+      quantity,
+      memo,
+      returnOnly,
+      category: category,
+      isCurrent: isCurrent,
+    ),
+    write: true,
+    isBenign: _isBenign,
+  );
+
   Future<PackingItem> _addItem(
     String ownerId,
     int tripId,
     String name,
     int quantity,
     String memo,
-    bool returnOnly,
-  ) async {
+    bool returnOnly, {
+    PackingCategory category = PackingCategory.unclassified,
+    bool Function()? isCurrent,
+  }) async {
     final normalized = _name(name, '물품');
     if (quantity < 1) {
       throw const RegistrationException('수량은 1 이상의 정수로 입력해주세요.');
     }
     return _database.transaction((txn) async {
+      _requireCurrent(isCurrent);
       await _checkTrip(txn, ownerId, tripId);
       final id = await txn.insert('packing_items', {
         'trip_id': tripId,
@@ -1000,8 +1274,11 @@ class SqliteTripRepository
         'quantity': quantity,
         'memo': memo.trim(),
         'is_return_only': returnOnly ? 1 : 0,
+        'category': category.name,
       });
-      return _readItem(txn, tripId, id);
+      final saved = await _readItem(txn, tripId, id);
+      _requireCurrent(isCurrent);
+      return saved;
     });
   }
 
@@ -1011,24 +1288,103 @@ class SqliteTripRepository
     }
   }
 
+  static void _requireCurrent(bool Function()? isCurrent) {
+    if (isCurrent?.call() == false) throw const TripAccessException();
+  }
+
+  static Map<String, Object?> _planValues(TripPlan plan) {
+    if (!plan.isValid) {
+      throw const RegistrationException('출발일과 복귀일을 모두 선택하고 날짜 순서를 확인해주세요.');
+    }
+    return {
+      'destination': plan.destination.trim(),
+      'weather_selection': plan.weatherSelection,
+      'start_date': plan.startDateKey,
+      'end_date': plan.endDateKey,
+    };
+  }
+
+  static TripPlan _planFromRow(Map<String, Object?> row) {
+    DateTime? date(Object? key) =>
+        key is String ? DateTime.tryParse('${key}T00:00:00Z') : null;
+    final destination = row['destination'];
+    if (destination is! String || destination != destination.trim()) {
+      throw const StorageFailure(StorageFailureCause.incompatibleData);
+    }
+    final selection = row['weather_selection'];
+    WeatherPlace? place;
+    if (selection != null && selection != '') {
+      try {
+        if (selection is! String) throw const FormatException();
+        place = WeatherPlace.fromJson(jsonDecode(selection));
+        if (place == null || place.label != destination) {
+          throw const FormatException();
+        }
+      } on FormatException {
+        throw const StorageFailure(StorageFailureCause.incompatibleData);
+      }
+    }
+    final plan = TripPlan(
+      destination: destination,
+      weatherPlace: place,
+      weatherDisconnected: selection == '',
+      startDate: date(row['start_date']),
+      endDate: date(row['end_date']),
+    );
+    if (!plan.isValid ||
+        row['start_date'] != plan.startDateKey ||
+        row['end_date'] != plan.endDateKey) {
+      throw const StorageFailure(StorageFailureCause.incompatibleData);
+    }
+    return plan;
+  }
+
   @override
-  Future<Trip> updateTrip(String ownerId, int tripId, String name) => _run(
+  Future<Trip> updateTrip(String ownerId, int tripId, String name) =>
+      _updateTrip(ownerId, tripId, name);
+
+  @override
+  Future<Trip> updatePlannedTrip(
+    String ownerId,
+    int tripId,
+    String name,
+    TripPlan plan, {
+    bool Function()? isCurrent,
+  }) => _updateTrip(ownerId, tripId, name, plan: plan, isCurrent: isCurrent);
+
+  Future<Trip> _updateTrip(
+    String ownerId,
+    int tripId,
+    String name, {
+    TripPlan? plan,
+    bool Function()? isCurrent,
+  }) => _run(
     () async {
       final normalized = _name(name, '여행');
       return _database.transaction((txn) async {
+        _requireCurrent(isCurrent);
         await _checkTrip(txn, ownerId, tripId);
         _requireChanged(
           await txn.update(
             'trips',
-            {'name': normalized},
+            {'name': normalized, if (plan != null) ..._planValues(plan)},
             where: 'id = ? AND owner_id = ?',
             whereArgs: [tripId, ownerId],
           ),
         );
+        if (plan != null && (plan.newCover != null || plan.removeCover)) {
+          await txn.delete(
+            'trip_covers',
+            where: 'trip_id = ?',
+            whereArgs: [tripId],
+          );
+          await _insertCover(txn, tripId, plan.newCover);
+        }
         final rows = await txn.rawQuery(
-          'SELECT t.id, t.name, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.id = ? AND t.owner_id = ? GROUP BY t.id, t.name',
+          'SELECT t.*, $_counts FROM trips t LEFT JOIN packing_items p ON p.trip_id = t.id WHERE t.id = ? AND t.owner_id = ? GROUP BY t.id',
           [tripId, ownerId],
         );
+        _requireCurrent(isCurrent);
         return _tripFromRow(rows.single);
       });
     },
@@ -1040,6 +1396,12 @@ class SqliteTripRepository
   Future<void> deleteTrip(String ownerId, int tripId) => _run(
     () async => _database.transaction((txn) async {
       await _checkTrip(txn, ownerId, tripId);
+      await txn.update(
+        'trip_import_receipts',
+        {'state': 'deleted', 'request_payload': null},
+        where: 'owner_id=? AND created_trip_id=?',
+        whereArgs: [ownerId, tripId],
+      );
       await txn.delete(
         'open_analysis_runs',
         where: 'owner_id=? AND trip_id=?',
@@ -1070,23 +1432,63 @@ class SqliteTripRepository
     String name,
     int quantity,
     String memo,
-  ) => _run(
+  ) => _updateItem(ownerId, tripId, itemId, name, quantity, memo);
+
+  @override
+  Future<PackingItem> updateCategorizedItem(
+    String ownerId,
+    int tripId,
+    int itemId,
+    String name,
+    int quantity,
+    String memo,
+    PackingCategory category, {
+    bool Function()? isCurrent,
+  }) => _updateItem(
+    ownerId,
+    tripId,
+    itemId,
+    name,
+    quantity,
+    memo,
+    category: category,
+    isCurrent: isCurrent,
+  );
+
+  Future<PackingItem> _updateItem(
+    String ownerId,
+    int tripId,
+    int itemId,
+    String name,
+    int quantity,
+    String memo, {
+    PackingCategory? category,
+    bool Function()? isCurrent,
+  }) => _run(
     () async {
       final normalized = _name(name, '준비물');
       if (quantity < 1) {
         throw const RegistrationException('수량은 1 이상의 정수로 입력해주세요.');
       }
       return _database.transaction((txn) async {
+        _requireCurrent(isCurrent);
         await _checkTrip(txn, ownerId, tripId);
         _requireChanged(
           await txn.update(
             'packing_items',
-            {'name': normalized, 'quantity': quantity, 'memo': memo.trim()},
+            {
+              'name': normalized,
+              'quantity': quantity,
+              'memo': memo.trim(),
+              if (category != null) 'category': category.name,
+            },
             where: 'id = ? AND trip_id = ?',
             whereArgs: [itemId, tripId],
           ),
         );
-        return _readItem(txn, tripId, itemId);
+        final saved = await _readItem(txn, tripId, itemId);
+        _requireCurrent(isCurrent);
+        return saved;
       });
     },
     write: true,
@@ -1159,14 +1561,37 @@ class SqliteTripRepository
     isBenign: _isBenign,
   );
 
+  @override
+  Future<PackingItem> setImportant(
+    String ownerId,
+    int tripId,
+    int itemId,
+    bool important, {
+    required bool Function() isCurrent,
+  }) => _run(
+    () => _setFlag(
+      ownerId,
+      tripId,
+      itemId,
+      'is_important',
+      important,
+      '',
+      isCurrent: isCurrent,
+    ),
+    write: true,
+    isBenign: _isBenign,
+  );
+
   Future<PackingItem> _setFlag(
     String ownerId,
     int tripId,
     int itemId,
     String column,
     bool value,
-    String eligibility,
-  ) => _database.transaction((txn) async {
+    String eligibility, {
+    bool Function()? isCurrent,
+  }) => _database.transaction((txn) async {
+    if (isCurrent != null && !isCurrent()) throw const TripAccessException();
     await _checkTrip(txn, ownerId, tripId);
     final openBefore = column == 'return_target'
         ? await _open.capture(txn, ownerId, tripId)
@@ -1182,7 +1607,9 @@ class SqliteTripRepository
     if (openBefore != null) {
       await _open.changed(txn, ownerId, tripId, openBefore);
     }
-    return _readItem(txn, tripId, itemId);
+    final saved = await _readItem(txn, tripId, itemId);
+    if (isCurrent != null && !isCurrent()) throw const TripAccessException();
+    return saved;
   });
 
   static void _requireChanged(int count) {
@@ -1207,17 +1634,30 @@ class SqliteTripRepository
     return _itemFromRow(rows.single);
   }
 
-  static PackingItem _itemFromRow(Map<String, Object?> row) => PackingItem(
-    id: row['id'] as int,
-    tripId: row['trip_id'] as int,
-    name: row['name'] as String,
-    quantity: row['quantity'] as int,
-    memo: row['memo'] as String,
-    departureChecked: row['departure_checked'] == 1,
-    returnChecked: row['return_checked'] == 1,
-    returnTarget: row['return_target'] == 1,
-    isReturnOnly: row['is_return_only'] == 1,
-  );
+  static PackingItem _itemFromRow(Map<String, Object?> row) {
+    final important = row['is_important'];
+    final category = PackingCategory.values
+        .where((category) => category.name == row['category'])
+        .firstOrNull;
+    if (important is! int ||
+        (important != 0 && important != 1) ||
+        category == null) {
+      throw const StorageFailure(StorageFailureCause.incompatibleData);
+    }
+    return PackingItem(
+      id: row['id'] as int,
+      tripId: row['trip_id'] as int,
+      name: row['name'] as String,
+      quantity: row['quantity'] as int,
+      memo: row['memo'] as String,
+      departureChecked: row['departure_checked'] == 1,
+      returnChecked: row['return_checked'] == 1,
+      returnTarget: row['return_target'] == 1,
+      isReturnOnly: row['is_return_only'] == 1,
+      isImportant: important == 1,
+      category: category,
+    );
+  }
 
   static String _name(String value, String label) {
     final name = value.trim();
@@ -1289,5 +1729,23 @@ Future<void> upgradeTripDatabase(
   if (oldVersion < 10 && newVersion >= 10) {
     await _OpenStore.create(db);
     await _OpenRecordStore.create(db);
+  }
+  if (oldVersion < 11 && newVersion >= 11) {
+    await _TripImportStore.create(db);
+  }
+  if (oldVersion < 12 && newVersion >= 12) {
+    await db.execute(
+      'ALTER TABLE packing_items ADD COLUMN is_important INTEGER NOT NULL DEFAULT 0 CHECK(is_important IN (0, 1))',
+    );
+  }
+  if (oldVersion < 13 && newVersion >= 13) {
+    await _addTripPlanningColumns(db);
+  }
+  if (oldVersion < 14 && newVersion >= 14) await db.execute(_coverTableSql);
+  if (oldVersion < 15 && newVersion >= 15) {
+    await db.execute(_weatherSelectionSql);
+  }
+  if (oldVersion < 16 && newVersion >= 16) {
+    await db.execute(_travelChatSql);
   }
 }

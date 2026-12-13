@@ -101,24 +101,52 @@ void main() {
 
   Finder check() => find.byKey(Key('check-${towel.id}'));
 
+  testWidgets(
+    'idle autosave copy is removed but record and add actions remain',
+    (tester) async {
+      await start(tester);
+      expect(find.text('체크 자동 저장'), findsNothing);
+      expect(find.byKey(const Key('save-record')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('detail-menu')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('add-item')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'empty checklist keeps starting actions without zero-count controls',
+    (tester) async {
+      for (final item in await database.listItems('alice', trip.id)) {
+        await database.deleteItem('alice', trip.id, item.id);
+      }
+      await start(tester);
+      expect(find.byKey(const Key('filter-all')), findsNothing);
+      expect(find.byKey(const Key('filter-incomplete')), findsNothing);
+      expect(find.byKey(const Key('save-record')), findsNothing);
+      expect(find.text('저장할 대상이 없어요'), findsNothing);
+      expect(find.text('0/0'), findsNothing);
+      expect(find.byKey(const Key('add-item')), findsOneWidget);
+    },
+  );
+
   testWidgets('check uncheck and incomplete filter show whole-trip progress', (
     tester,
   ) async {
     await start(tester);
-    expect(find.textContaining('0 / 2항목 완료'), findsOneWidget);
+    expect(find.text('0/2'), findsOneWidget);
     await tester.tap(check());
     await tester.pumpAndSettle();
-    expect(find.textContaining('1 / 2항목 완료'), findsOneWidget);
+    expect(find.text('1/2'), findsOneWidget);
     await tester.tap(find.byKey(const Key('filter-incomplete')));
     await tester.pumpAndSettle();
     expect(find.text('수건'), findsNothing);
     expect(find.text('충전기'), findsOneWidget);
-    expect(find.textContaining('1 / 2항목 완료'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('filter-all')));
+    expect(find.text('1/2'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('filter-incomplete')));
     await tester.pumpAndSettle();
     await tester.tap(check());
     await tester.pumpAndSettle();
-    expect(find.textContaining('0 / 2항목 완료'), findsOneWidget);
+    expect(find.text('0/2'), findsOneWidget);
   });
 
   testWidgets(
@@ -137,15 +165,15 @@ void main() {
       await tester.enterText(find.byKey(const Key('item-name')), '큰 수건');
       await tester.enterText(find.byKey(const Key('item-quantity')), '5');
       await tester.enterText(find.byKey(const Key('item-memo')), '새 메모');
-      await tester.tap(find.text('저장'));
+      await tester.tap(find.byKey(const Key('packing-item-save')));
       await tester.pumpAndSettle();
       expect(tester.widget<Checkbox>(check()).value, isTrue);
       expect(find.text('큰 수건'), findsOneWidget);
       expect(find.text('5개'), findsOneWidget);
-      await tester.pageBack();
+      await tester.tap(find.byTooltip('뒤로'));
       await tester.pumpAndSettle();
       expect(find.text('부산 여행'), findsOneWidget);
-      expect(find.textContaining('출발 1/2 완료'), findsOneWidget);
+      expect(find.text('1/2개'), findsOneWidget);
     },
   );
 
@@ -161,7 +189,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, '삭제'));
       await tester.pumpAndSettle();
       expect(find.text('수건'), findsNothing);
-      expect(find.textContaining('0 / 1항목 완료'), findsOneWidget);
+      expect(find.text('0/1'), findsOneWidget);
     },
   );
 
@@ -175,7 +203,7 @@ void main() {
         await tester.tap(check());
         await tester.pumpAndSettle();
         expect(tester.widget<Checkbox>(check()).value, isFalse);
-        expect(find.textContaining('0 / 2항목 완료'), findsOneWidget);
+        expect(find.text('0/2'), findsOneWidget);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(find.text('제주 여행'), findsOneWidget);
@@ -204,14 +232,24 @@ void main() {
       await start(tester);
       repository.failDelete = true;
       await tripMenu(tester, '여행 삭제');
-      await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+      expect(find.text('여행을 삭제할까요?'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(trip.name),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('준비물 2항목'), findsOneWidget);
+      expect(find.textContaining('그 안의 사진은 점검 기록에 남아요'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '여행 삭제'));
       await tester.pumpAndSettle();
       expect(find.text('삭제하지 못했어요. 다시 시도해주세요.'), findsOneWidget);
       expect((await database.listItems('alice', trip.id)).length, 2);
       repository.failDelete = false;
-      await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+      await tester.tap(find.widgetWithText(FilledButton, '여행 삭제'));
       await tester.pumpAndSettle();
-      expect(find.text('나의 여행'), findsOneWidget);
+      expect(find.byKey(const Key('travel-dashboard')), findsOneWidget);
       expect(find.text('제주 여행'), findsNothing);
       expect(await database.listTrips('alice'), isEmpty);
     },
@@ -228,7 +266,7 @@ void main() {
     await tester.pumpAndSettle();
     repository.pendingCheck!.complete();
     await tester.pumpAndSettle();
-    expect(find.text('나의 여행'), findsOneWidget);
+    expect(find.byKey(const Key('travel-dashboard')), findsOneWidget);
     expect(find.text('제주 여행'), findsNothing);
     expect(find.text('수건'), findsNothing);
     expect(await database.listTrips('bob'), isEmpty);
@@ -243,8 +281,7 @@ void main() {
         await tester.tap(find.byKey(Key('check-${item.id}')));
         await tester.pumpAndSettle();
       }
-      expect(find.textContaining('2 / 2항목 완료'), findsOneWidget);
-      expect(find.text('출발 준비를 모두 확인했어요'), findsOneWidget);
+      expect(find.text('2/2'), findsOneWidget);
     },
   );
 }

@@ -1,3 +1,5 @@
+import 'support/pre_importance_snapshot.dart';
+
 import 'dart:io';
 
 import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
@@ -106,16 +108,18 @@ void main() {
     final sequence = await beforeDb.query('sqlite_sequence', orderBy: 'name');
     await beforeDb.close();
     await open();
-    expect(await db.getVersion(), 10);
+    expect(await db.getVersion(), tripDatabaseVersion);
     expect(await originalValues(db), before);
     for (final row in schema) {
       expect(
-        (await db.query(
-          'sqlite_master',
-          columns: ['type', 'name', 'sql'],
-          where: 'name=?',
-          whereArgs: [row['name']],
-        )).single,
+        beforeImportanceDdl(
+          (await db.query(
+            'sqlite_master',
+            columns: ['type', 'name', 'sql'],
+            where: 'name=?',
+            whereArgs: [row['name']],
+          )).single,
+        ),
         row,
       );
     }

@@ -10,6 +10,8 @@ import 'package:chaenggyeotshot/features/auth/auth_gateway.dart';
 import 'package:chaenggyeotshot/features/trips/trip_models.dart';
 import 'package:chaenggyeotshot/features/trips/trip_repository.dart';
 
+import '../test/support/pre_importance_snapshot.dart';
+
 import '../test/support/legacy_database.dart';
 
 class _FixtureAuth implements AuthGateway {
@@ -48,10 +50,12 @@ void main() {
       var repo = await SqliteTripRepository.open(databasePath: file);
       try {
         final opened = await databaseFactory.openDatabase(file);
-        expect(await opened.getVersion(), 10);
+        expect(await opened.getVersion(), tripDatabaseVersion);
         expect([
-          await opened.query('trips', orderBy: 'id'),
-          await opened.query('packing_items', orderBy: 'id'),
+          beforeImportanceRows(await opened.query('trips', orderBy: 'id')),
+          beforeImportanceRows(
+            await opened.query('packing_items', orderBy: 'id'),
+          ),
         ], original);
         final dep = await repo.saveInspectionRecord(
           'alice',
@@ -137,7 +141,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('save-record')));
         await tester.pumpAndSettle();
-        expect(find.textContaining('미완료 1항목'), findsOneWidget);
+        expect(find.textContaining('미완료 1개'), findsOneWidget);
         await tester.tap(find.widgetWithText(FilledButton, '이 상태로 저장'));
         await tester.pumpAndSettle();
         final saved = (await repo.listInspectionRecords('alice'))
@@ -156,14 +160,14 @@ void main() {
         await tester.pumpAndSettle();
         await File(path.join(folder, 'inspection-record-preview.png'))
             .writeAsBytes(await binding.takeScreenshot('inspection-record'));
-        await tester.pageBack();
+        await tester.tap(find.byTooltip('뒤로'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('detail-menu')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('여행 삭제'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('저장된 점검 기록은'), findsOneWidget);
-        await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+        expect(find.textContaining('기록과 그 안의 사진은 점검 기록에 남아요'), findsOneWidget);
+        await tester.tap(find.widgetWithText(FilledButton, '여행 삭제'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('open-records')));
         await tester.pumpAndSettle();

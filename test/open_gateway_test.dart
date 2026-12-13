@@ -15,6 +15,52 @@ GenerateContentResponse response(
   Candidate(Content.text(jsonEncode(body)), null, null, finish, null),
 ], null);
 void main() {
+  for (final purpose in BundlePurpose.values) {
+    test('three photos use one compact schema for ${purpose.name}', () async {
+      var calls = 0;
+      final gateway = FirebaseAnalysisGateway(
+        currentOwner: () => 'u',
+        generate: (_, contents, config) async {
+          calls++;
+          final parts = contents.single.toJson()['parts'] as List;
+          expect(
+            parts.where((p) => (p as Map).containsKey('inlineData')),
+            hasLength(3),
+          );
+          final schema = jsonEncode(config.responseSchema!.toJson());
+          expect(schema, isNot(contains('minItems')));
+          expect(RegExp('maxItems').allMatches(schema), hasLength(1)); // box
+          expect(schema, isNot(contains('C20')));
+          expect(schema, isNot(contains('T20')));
+          throw FirebaseAIException(
+            'Unable to generate output for the supplied schema',
+          );
+        },
+      );
+      await expectLater(
+        gateway.analyzeOpen(
+          ownerId: 'u',
+          purpose: purpose,
+          subjects: [
+            if (purpose == BundlePurpose.comparison)
+              for (var i = 1; i <= 20; i++)
+                OpenSubject(key: 'T$i', itemId: i, comparisonName: '준비물 $i'),
+          ],
+          images: [
+            for (var i = 1; i <= 3; i++) Uint8List.fromList([i]),
+          ],
+        ),
+        throwsA(
+          isA<AnalysisFailure>().having(
+            (e) => e.code,
+            'code',
+            'INVALID_AI_RESPONSE',
+          ),
+        ),
+      );
+      expect(calls, 1);
+    });
+  }
   test('free discovery sends numbered PNG once, no six-types/private fields, uses existing minimal budget', () async {
     var calls = 0;
     final gateway = FirebaseAnalysisGateway(

@@ -68,16 +68,17 @@ void main() {
     MaterialApp(
       theme: buildAppTheme(),
       home: Scaffold(
-        body: SingleChildScrollView(
-          child: OpenProfileEditor(
-            coordinator: c,
-            tripId: trip,
-            stage: ChecklistStage.departure,
-            item: item,
-            enabled: true,
-            onSavingChanged: (v) => saving = v,
-            onSaved: () => saved = true,
-          ),
+        body: OpenProfileEditor(
+          coordinator: c,
+          tripId: trip,
+          stage: ChecklistStage.departure,
+          item: item,
+          tripName: '테스트 여행',
+          profile: null,
+          isCurrent: () => active,
+          onCancel: () {},
+          onSavingChanged: (v) => saving = v,
+          onSaved: () => saved = true,
         ),
       ),
     ),
@@ -93,8 +94,8 @@ void main() {
         ),
         isEmpty,
       );
-      expect(find.byType(TextFormField), findsNothing);
-      await t.tap(find.text('이 이름으로 확인'));
+      expect(find.byType(TextFormField), findsNWidgets(2));
+      await t.tap(find.text('대조 정보 적용'));
       for (var i = 0; i < 100 && (!saved || saving); i++) {
         await t.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 5)),
@@ -122,16 +123,15 @@ void main() {
     t,
   ) async {
     await mount(t);
-    await t.tap(find.text('이름·힌트 수정'));
     await t.pump();
     final name = find.byKey(Key('open-inline-name-${item.id}'));
     await t.enterText(name, '');
-    await t.tap(find.text('확인하고 저장'));
+    await t.tap(find.text('대조 정보 적용'));
     await t.pump();
-    expect(find.textContaining('이름은 1~80자'), findsOneWidget);
+    expect(find.textContaining('이름을 1~80자'), findsOneWidget);
     await t.enterText(name, '여행용 충전기');
     active = false;
-    await t.tap(find.text('확인하고 저장'));
+    await t.tap(find.text('대조 정보 적용'));
     await t.pumpAndSettle();
     expect(saved, isFalse);
     expect(t.widget<TextFormField>(name).controller!.text, '여행용 충전기');
@@ -145,21 +145,18 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-    'collapsed edited name remains visible before explicit confirmation',
-    (t) async {
-      await mount(t);
-      await t.tap(find.text('이름·힌트 수정'));
-      await t.pump();
-      await t.enterText(
-        find.byKey(Key('open-inline-name-${item.id}')),
-        '여행용 충전기',
-      );
-      await t.tap(find.text('입력 접기'));
-      await t.pump();
-      expect(find.text('확인할 이름: 여행용 충전기'), findsOneWidget);
-      expect(saved, isFalse);
-      await t.pumpWidget(const SizedBox.shrink());
-    },
-  );
+  testWidgets('edited name remains local before explicit confirmation', (
+    t,
+  ) async {
+    await mount(t);
+    await t.pump();
+    await t.enterText(
+      find.byKey(Key('open-inline-name-${item.id}')),
+      '여행용 충전기',
+    );
+    await t.pump();
+    expect(find.text('여행용 충전기'), findsOneWidget);
+    expect(saved, isFalse);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
 }

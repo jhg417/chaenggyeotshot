@@ -1,3 +1,7 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import 'analysis_activity.dart';
@@ -24,224 +28,255 @@ class AnalysisActivityStatus extends StatelessWidget {
             style: Theme.of(context).textTheme.titleSmall,
           ),
         ),
-        const SizedBox(height: 8),
-        _AnalysisStages(step: activity.step),
-        const SizedBox(height: 8),
-        Text(
-          '기다리는 동안 직접 점검할 수 있어요.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
         if (onCancel != null)
           Align(
             alignment: Alignment.centerLeft,
-            child: TextButton(onPressed: onCancel, child: const Text('분석 취소')),
+            child: TextButton(
+              onPressed: onCancel,
+              child: Text(switch (activity.step) {
+                AnalysisStep.preparing => '분석 취소',
+                AnalysisStep.waiting => '결과 기다리기 중단',
+                AnalysisStep.saving => '결과 저장 대기 중단',
+              }),
+            ),
           ),
       ],
     ),
   );
 }
 
-/// Actual request phases, without assigning artificial percentage weights.
-class _AnalysisStages extends StatelessWidget {
-  const _AnalysisStages({required this.step});
-  final AnalysisStep step;
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    const labels = ['사진 준비', 'AI 분석', '결과 저장'];
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final item in AnalysisStep.values)
-          Semantics(
-            key: ValueKey('analysis-step-${item.name}'),
-            container: true,
-            label: labels[item.index],
-            value: item.index < step.index
-                ? '완료'
-                : item == step
-                ? '진행 중'
-                : '대기',
-            child: ExcludeSemantics(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: item == step
-                      ? theme.colorScheme.primaryContainer
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        item.index < step.index
-                            ? Icons.check_circle_outline
-                            : item == step
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_unchecked,
-                        size: 18,
-                        color: item.index <= step.index
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        labels[item.index],
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: item.index <= step.index
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.onSurfaceVariant,
-                          fontWeight: item == step
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// A decorative waiting cue, not a measure of model progress or image location.
-class PhotoScanOverlay extends StatefulWidget {
+/// Samples the same decoded preview that is visible in the checklist.
+class PhotoScanOverlay extends StatelessWidget {
   const PhotoScanOverlay({
     super.key,
     required this.active,
-    required this.child,
+    required this.image,
   });
+
   final bool active;
-  final Widget child;
+  final Image image;
+
   @override
-  State<PhotoScanOverlay> createState() => _PhotoScanOverlayState();
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.passthrough,
+    children: [
+      image,
+      if (active)
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: _PhotoOutline(
+                key: ValueKey(image.image),
+                provider: image.image,
+                fit: image.fit ?? BoxFit.scaleDown,
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
 }
 
-class _PhotoScanOverlayState extends State<PhotoScanOverlay>
+class _PhotoOutline extends StatefulWidget {
+  const _PhotoOutline({super.key, required this.provider, required this.fit});
+  final ImageProvider provider;
+  final BoxFit fit;
+  @override
+  State<_PhotoOutline> createState() => _PhotoOutlineState();
+}
+
+class _PhotoOutlineState extends State<_PhotoOutline>
     with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(
+  late final _pulse = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2600),
+    duration: const Duration(seconds: 3),
   );
-  late final _position = CurvedAnimation(
-    parent: _controller,
-    curve: Curves.easeInOutSine,
+  ImageStream? _stream;
+  late final _listener = ImageStreamListener(
+    _readPreview,
+    // The preview already handles image read failures and offers its own retry.
+    onError: (Object error, StackTrace? trace) {},
   );
-  void _sync() {
-    if (widget.active &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        TickerMode.valuesOf(context).enabled) {
-      if (!_controller.isAnimating) _controller.repeat(reverse: true);
-    } else {
-      _controller.stop();
-    }
-  }
+  bool _started = false;
+  _Edges? _edges;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _sync();
+    if (_stream == null) {
+      _stream = widget.provider.resolve(createLocalImageConfiguration(context));
+      _stream!.addListener(_listener);
+    }
+    _updateMotion();
   }
 
-  @override
-  void didUpdateWidget(PhotoScanOverlay oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _sync();
+  Future<void> _readPreview(ImageInfo info, bool synchronous) async {
+    if (_started) {
+      info.dispose();
+      return;
+    }
+    _started = true;
+    _Edges? edges;
+    try {
+      edges = await _Edges.fromPreview(info.image);
+    } catch (_) {
+      // Graphics readback may fail independently of rendering the preview.
+      return;
+    } finally {
+      info.dispose();
+    }
+    if (!mounted || edges == null || edges.marks.isEmpty) return;
+    setState(() => _edges = edges);
+    _updateMotion();
+  }
+
+  void _updateMotion() {
+    if (_edges != null &&
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.valuesOf(context).enabled) {
+      if (!_pulse.isAnimating) _pulse.repeat();
+    } else {
+      _pulse.stop();
+    }
   }
 
   @override
   void dispose() {
-    _position.dispose();
-    _controller.dispose();
+    _stream?.removeListener(_listener);
+    _pulse.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // The scan is decorative; readable state labels retain the darker theme blue.
-    const color = Color(0xff7dcef4);
+    final edges = _edges;
+    if (edges == null) return const SizedBox.shrink();
     final reduced = MediaQuery.disableAnimationsOf(context);
-    return ClipRect(
-      child: Stack(
-        children: [
-          widget.child,
-          if (widget.active)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ExcludeSemantics(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ColoredBox(
-                        key: const Key('photo-scan-wash'),
-                        color: Colors.white.withValues(alpha: .28),
-                      ),
-                      if (reduced)
-                        DecoratedBox(
-                          key: const Key('photo-scan-static'),
-                          decoration: BoxDecoration(
-                            border: Border.all(color: color, width: 2),
-                          ),
-                        )
-                      else
-                        AnimatedBuilder(
-                          animation: _controller,
-                          builder: (_, _) => CustomPaint(
-                            key: const Key('photo-scan-moving'),
-                            painter: _ScanPainter(_position.value, color),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ],
+    return RepaintBoundary(
+      child: CustomPaint(
+        key: Key(reduced ? 'photo-scan-static' : 'photo-scan-moving'),
+        painter: _OutlinePainter(edges, widget.fit, reduced ? null : _pulse),
       ),
     );
   }
 }
 
-class _ScanPainter extends CustomPainter {
-  const _ScanPainter(this.position, this.color);
-  final double position;
-  final Color color;
+typedef _EdgeMark = ({Offset center, Offset tangent});
+
+class _Edges {
+  const _Edges(this.size, this.marks);
+  final Size size;
+  final List<_EdgeMark> marks;
+
+  static Future<_Edges?> fromPreview(ui.Image preview) async {
+    final original = Size(preview.width.toDouble(), preview.height.toDouble());
+    final scale = math.min(1.0, 96 / original.longestSide);
+    final width = math.max(1, (original.width * scale).round());
+    final height = math.max(1, (original.height * scale).round());
+    if (width < 3 || height < 3) return null;
+
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawImageRect(
+      preview,
+      Offset.zero & original,
+      Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+      Paint()..filterQuality = FilterQuality.low,
+    );
+    final picture = recorder.endRecording();
+    ui.Image? sample;
+    try {
+      sample = await picture.toImage(width, height);
+      final pixels = await sample.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      );
+      if (pixels == null) return null;
+      return _Edges(original, _findMarks(pixels, width, height));
+    } finally {
+      sample?.dispose();
+      picture.dispose();
+    }
+  }
+
+  static List<_EdgeMark> _findMarks(ByteData pixels, int width, int height) {
+    final light = Uint8List(width * height);
+    for (var i = 0; i < light.length; i++) {
+      final byte = 4 * i;
+      final red = pixels.getUint8(byte);
+      final green = pixels.getUint8(byte + 1);
+      final blue = pixels.getUint8(byte + 2);
+      light[i] = (54 * red + 183 * green + 19 * blue) >> 8;
+    }
+
+    // A busy photo still gets at most one high-contrast point per cell.
+    const cell = 7;
+    final columns = (width / cell).ceil();
+    final count = columns * (height / cell).ceil();
+    final strongest = List<int>.filled(count, 40 * 40);
+    final marks = List<_EdgeMark?>.filled(count, null);
+    for (var y = 1; y < height - 1; y++) {
+      for (var x = 1; x < width - 1; x++) {
+        final i = y * width + x;
+        final dx = light[i + 1] - light[i - 1];
+        final dy = light[i + width] - light[i - width];
+        final strength = dx * dx + dy * dy;
+        final slot = (y ~/ cell) * columns + x ~/ cell;
+        if (strength <= strongest[slot]) continue;
+        strongest[slot] = strength;
+        marks[slot] = (
+          center: Offset((x + .5) / width, (y + .5) / height),
+          tangent: Offset(-dy.toDouble(), dx.toDouble()) / math.sqrt(strength),
+        );
+      }
+    }
+    return marks.nonNulls.toList();
+  }
+}
+
+class _OutlinePainter extends CustomPainter {
+  _OutlinePainter(this.edges, this.fit, this.pulse) : super(repaint: pulse);
+  final _Edges edges;
+  final BoxFit fit;
+  final Animation<double>? pulse;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final y = size.height * position;
-    final band = Rect.fromLTWH(0, y - 28, size.width, 56);
-    canvas.drawRect(
-      band,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            color.withValues(alpha: 0),
-            color.withValues(alpha: .24),
-            color.withValues(alpha: 0),
-          ],
-        ).createShader(band),
+    final fitted = applyBoxFit(fit, edges.size, size);
+    final source = Alignment.center.inscribe(
+      fitted.source,
+      Offset.zero & edges.size,
     );
-    canvas.drawLine(
-      Offset(0, y),
-      Offset(size.width, y),
-      Paint()
-        ..color = color
-        ..strokeWidth = 1.5,
+    final target = Alignment.center.inscribe(
+      fitted.destination,
+      Offset.zero & size,
     );
+    if (source.isEmpty || target.isEmpty) return;
+    final scale = target.width / source.width;
+    final length = (target.shortestSide / 60).clamp(.9, 3.4);
+    final paint = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 1.4;
+    canvas.save();
+    canvas.clipRect(target);
+    for (var i = 0; i < edges.marks.length; i++) {
+      final mark = edges.marks[i];
+      final photoPoint = mark.center.scale(edges.size.width, edges.size.height);
+      final center = target.topLeft + (photoPoint - source.topLeft) * scale;
+      final phase = mark.center.dx * .7 + mark.center.dy * .45;
+      final opacity = pulse == null
+          ? .72
+          : .36 + .36 * math.sin(2 * math.pi * (pulse!.value + phase));
+      paint.color = const Color(0xff89d9ff).withValues(alpha: opacity);
+      if (i.isEven) {
+        canvas.drawCircle(center, length.clamp(.9, 1.6), paint);
+      } else {
+        final offset = mark.tangent * length;
+        canvas.drawLine(center - offset, center + offset, paint);
+      }
+    }
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_ScanPainter oldDelegate) =>
-      position != oldDelegate.position || color != oldDelegate.color;
+  bool shouldRepaint(_OutlinePainter old) =>
+      old.edges != edges || old.fit != fit || old.pulse != pulse;
 }

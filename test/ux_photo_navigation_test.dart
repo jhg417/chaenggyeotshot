@@ -95,7 +95,7 @@ void main() {
 
   for (final count in [0, 1, 100]) {
     uxTest(
-      'photo shortcut reaches tools with $count items without changing data or opening the picker',
+      'photo shortcut directly opens guidance with $count items and cancel preserves data',
       (t) async {
         if (count == 1) {
           t.view.physicalSize = const Size(320, 640);
@@ -120,12 +120,22 @@ void main() {
           ),
         );
         await t.pumpAndSettle();
-        await t.tap(find.text('긴 목록 여행'));
+        await t.tap(find.byKey(const Key('trip-card-1')));
         await t.pumpAndSettle();
         await t.ensureVisible(
           find.byKey(const Key('departure-photo-shortcut')),
         );
         await t.pumpAndSettle();
+        if (count == 0) {
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('departure-photo-shortcut')),
+              matching: find.text('사진으로 목록 만들기'),
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('직접 추가'), findsOneWidget);
+        }
         expect(
           find.byKey(const Key('departure-photo-shortcut')).hitTestable(),
           findsOneWidget,
@@ -133,10 +143,15 @@ void main() {
         await t.tap(find.byKey(const Key('departure-photo-shortcut')));
         await t.pumpAndSettle();
         expect(
-          find.byKey(const Key('bundle-edit')).hitTestable(),
+          find.byKey(const Key('bundle-guide-continue')).hitTestable(),
           findsOneWidget,
         );
         expect(picker.calls, 0);
+        await t.ensureVisible(find.byKey(const Key('bundle-guide-cancel')));
+        await t.tap(find.byKey(const Key('bundle-guide-cancel')));
+        await t.pumpAndSettle();
+        expect(find.byType(BundleEditorDialog), findsNothing);
+        expect(bundle.draft, isNull);
         final items = await repo.listItems('u', 1);
         expect(items.length, count);
         expect(
@@ -209,4 +224,45 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
     },
   );
+
+  uxTest('photo first home and return shortcut preserve saved checks', (
+    t,
+  ) async {
+    final item = await repo.addItem('u', 1, '충전기', 2, '파우치');
+    await repo.setDepartureChecked('u', 1, item.id, true);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: TripWorkspace(
+          user: const AuthUser(id: 'u', email: 'test@example.com'),
+          auth: auth,
+          repository: repo,
+          photos: photos,
+          bundles: bundle,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('travel-dashboard')), findsOneWidget);
+    await t.tap(find.byKey(const Key('travel-library')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('library-title')), findsOneWidget);
+    await t.tap(find.byKey(const Key('trip-card-1')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('stage-return')));
+    await t.pumpAndSettle();
+    final shortcut = find.byKey(const Key('return-photo-shortcut'));
+    await t.ensureVisible(shortcut);
+    await t.tap(shortcut);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('bundle-guide-continue')), findsOneWidget);
+    expect(picker.calls, 0);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    final kept = (await repo.listItems('u', 1)).single;
+    expect(kept.departureChecked, isTrue);
+    expect(kept.returnChecked, isFalse);
+    expect(kept.quantity, 2);
+    expect(kept.memo, '파우치');
+  });
 }

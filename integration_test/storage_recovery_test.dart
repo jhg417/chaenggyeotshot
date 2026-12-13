@@ -160,7 +160,7 @@ void main() {
         final saved = await attempt.save();
         final archive = saved.evidence!.bundle!.photos.single;
         final db = await databaseFactory.openDatabase(file);
-        expect(await db.getVersion(), 10);
+        expect(await db.getVersion(), tripDatabaseVersion);
         final before = await _snapshot(db);
         await expectLater(
           health.run<void>(

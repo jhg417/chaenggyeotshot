@@ -160,6 +160,14 @@ extension OpenBundleActions on BundleCoordinator {
     } catch (_) {}
   }
 
+  bool hasUnsavedOpenResultFor(int trip, ChecklistStage stage) =>
+      _openResponse != null &&
+      _openRequest?.tripId == trip &&
+      _openRequest?.stage == stage;
+
+  BundlePurpose? unsavedOpenPurposeFor(int trip, ChecklistStage stage) =>
+      hasUnsavedOpenResultFor(trip, stage) ? _openRequest?.purpose : null;
+
   Future<bool> retryOpenSave() async {
     final request = _openRequest, response = _openResponse;
     if (request == null || response == null || busy || _disposed) return false;

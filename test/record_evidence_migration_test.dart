@@ -1,3 +1,5 @@
+import 'support/pre_importance_snapshot.dart';
+
 import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 
 import 'dart:io';
@@ -66,15 +68,20 @@ void main() {
       );
       try {
         final db = await databaseFactoryFfi.openDatabase(file);
-        expect(await db.getVersion(), 10);
+        expect(await db.getVersion(), tripDatabaseVersion);
         for (final table in tables) {
-          expect(await db.query(table), before[table], reason: table);
+          expect(
+            beforeImportanceRows(await db.query(table)),
+            before[table],
+            reason: table,
+          );
         }
         expect(
           (await db.rawQuery(
                 "SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
               ))
               .where((r) => schema.any((old) => old['name'] == r['name']))
+              .map(beforeImportanceDdl)
               .toList(),
           schema,
         );

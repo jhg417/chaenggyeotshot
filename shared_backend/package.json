@@ -1,0 +1,7 @@
+{
+  "name": "chaenggyeotshot-shared-checklist-emulator-tests",
+  "private": true,
+  "devDependencies": {
+    "firebase": "12.8.0"
+  }
+}

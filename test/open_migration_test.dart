@@ -1,3 +1,5 @@
+import 'support/pre_importance_snapshot.dart';
+
 import 'package:chaenggyeotshot/features/storage/storage_failure.dart';
 
 import 'dart:io';
@@ -42,7 +44,7 @@ void main() {
       onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
     ),
   );
-  test('v9 preserves every old table row schema index and sequence and adds eight empty tables', () async {
+  test('v9 preserves every old table row schema index and sequence and adds empty tables', () async {
     var db = await v9();
     await db.execute('CREATE TABLE android_metadata(locale TEXT)');
     await db.insert('android_metadata', {'locale': 'ko_KR'});
@@ -66,22 +68,33 @@ void main() {
     );
     try {
       db = await databaseFactoryFfi.openDatabase(file);
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), tripDatabaseVersion);
       for (final t in tables) {
-        expect(await db.query(t), rows[t], reason: t);
+        expect(beforeImportanceRows(await db.query(t)), rows[t], reason: t);
       }
       final after = await db.rawQuery(
         "SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
       );
       expect(
-        after.where((e) => ddl.any((r) => r['name'] == e['name'])).toList(),
+        after
+            .where((e) => ddl.any((r) => r['name'] == e['name']))
+            .map(beforeImportanceDdl)
+            .toList(),
         ddl,
       );
       expect(await db.query('sqlite_sequence', orderBy: 'name'), seq);
       final added = (await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
       )).map((e) => e['name'] as String).where((t) => !tables.contains(t));
-      expect(added, unorderedEquals(openTables));
+      expect(
+        added,
+        unorderedEquals([
+          ...openTables,
+          'trip_import_receipts',
+          'trip_covers',
+          'travel_chat_turns',
+        ]),
+      );
       for (final t in openTables) {
         expect(await db.query(t), isEmpty);
       }

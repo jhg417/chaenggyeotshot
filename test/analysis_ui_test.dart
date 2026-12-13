@@ -146,7 +146,7 @@ void main() {
     );
     await until(tester, () => find.text('기존 제주 여행').evaluate().isNotEmpty);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('기존 제주 여행'));
+    await tester.tap(find.byKey(const Key('trip-card-41')));
     await until(
       tester,
       () => find.byType(CustomScrollView).evaluate().isNotEmpty,
